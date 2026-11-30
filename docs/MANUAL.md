@@ -557,6 +557,14 @@ Edit a raw request and send it as often as you like, in separate tabs.
   (spaces, quotes, `<>`, `#`, non-ASCII) are encoded in the request line and in form bodies.
   `&`, `=`, `'` and existing `%XX` stay as typed, so `?q=x' OR 1=1--` arrives as
   `?q=x'%20OR%201=1--`.
+- **Environment:** replaces `{{name}}` in the request and target with a variable's value (see
+  [Environments](#environments-environment)). The note beside it says what will be replaced, which
+  names the environment doesn't have (sent as typed) and which secrets can't be used;
+  **Manage…** changes the environments. With **None**, everything is sent as typed. Each
+  tab keeps its own, and a race or a group sent in order uses the active tab's. A tab that sends as typed
+  (Options) uses none. Auto URL-encode leaves the names the environment has as they are and
+  encodes any other braces as before. *Copy as cURL* and the proof-of-concept pages
+  have the names, never their values, and *Compare with baseline* doesn't run with any in the request.
 - **Create finding…:** write up an issue this request shows, linked to its last send (see
   *New finding…* under **Findings**).
 - **Selection:** ⌘U URL-encodes the selected text completely and ⌘⇧U decodes it. This
@@ -742,6 +750,9 @@ attack type, and pick payloads:
   (option on by default).
 - **HTTP/2, HTTP/3:** send over HTTP/2, or over HTTP/3 where the target offers it
   (`fuzz run --http2`, `--http3`; see [HTTP/3](#http3---http3)).
+- **Environment:** replaces `{{name}}` in the template and target (`fuzz run --environment`),
+  as in Replay. Payloads are never changed, whatever they hold (see
+  [Environments](#environments-environment)).
 - **Results:** show live, with the baseline response and *outliers* (unusual status or size)
   highlighted.
 - **Pause, resume, stop:** the results header and the Runs list pause a running attack
@@ -1394,7 +1405,7 @@ byte, side by side or unified.
 
 Every app action is a command; `--format json` (the default when output isn't a terminal)
 gives one JSON object per call, with `ok`, the command, and `data` or an `error` with a
-`kind`. `brainproxy capabilities` describes all 208 commands, their flags, and exit codes.
+`kind`. `brainproxy capabilities` describes all 216 commands, their flags, and exit codes.
 
 When a command's output can contain anything from the target (bodies, headers, page
 titles, out-of-band interactions, finding evidence), the object also has
@@ -1635,6 +1646,109 @@ filters while intercept is off holds nothing meanwhile. It returns `{"settings",
   query that fails to run on a message (not expected) holds the message, which is forwarded on
   the intercept's timeout as usual.
 
+### Environments (`environment`)
+
+An environment is a named set of variables kept in the project. With one chosen,
+`{{name}}` in a request, or in what a match-and-replace rule writes, is replaced by that
+variable's value:
+
+```sh
+brainproxy environment create staging
+brainproxy environment set staging host app.staging.example.com
+brainproxy environment set staging token --secret-env BRAINPROXY_SECRET_TOKEN \
+  --origin https://app.staging.example.com --header Authorization
+brainproxy send --environment staging --url 'https://{{host}}/api/me' -H 'Authorization: Bearer {{token}}'
+brainproxy fuzz run --environment staging --url 'https://{{host}}/api/users/§1§' -p range:1-100
+brainproxy environment use staging     # for match-and-replace rules
+brainproxy environment list            # also: show, unset, rename, remove, use --none
+```
+
+In the app, Replay, the Fuzzer and Settings › Match & replace each have an **Environment** picker, with
+**Manage…** beside it. These are not the Postman environment files that `import` and some
+other commands take with an `--environment` of their own.
+
+**Which one is used.** `send`, `fuzz run` and each Replay tab use only the one given to them;
+there is no default. Rules use the one *in use* (`environment use`), whichever engine applies them, except that
+the rules of a `send` or `fuzz run` given its own `--environment` use that one. A
+running proxy takes up a change of the one in use, or of its variables, as it takes up changes
+to rules: within a second, for requests that arrive after that. A request already past its rules isn't
+changed, though a secret in it is still filled in with the value there is as it is sent. A fuzz run or scan keeps the
+rules it started with. `rules test` uses the one in use, or its own `--environment`.
+
+**What is replaced.**
+
+- A request's method, URL or request target, headers and body, `--target`, and a rule's
+  `--replace` text; nothing else of a rule, and not what its script returns. A variable can hold any of them, or part of one.
+- A name is up to 64 letters, digits, `_`, `-` and `.`, starting with a letter or `_`, in two braces with
+  no spaces. `{{7*7}}`, `{{ name }}` and anything else in braces is left as it is.
+- **A name the environment doesn't have is left as it is** too, so payloads such as `{{config}}`
+  still go out. `send` and `fuzz run` list them in `environment.undefined` (and in text mode warn), `rules list` in
+  `undefined_variables`, and the app before sending.
+- **To send `{{name}}` itself** when the environment has `name`, write `{{{{name}}}}`.
+  For a name it doesn't have, that is left as it is as well. (Or choose no environment.)
+- It is done once. What a value holds is never looked at again, so a value of `{{name}}` is sent as
+  that. A value goes in as it is, not encoded for where it goes: with `--url` it is then read as if it
+  had been typed in the URL.
+- A `$1` in a value is text, not a regex rule's group.
+- **Content-Length** is worked out from the request with its values in it, as it always is. One taken
+  out with `--remove-header` stays out.
+- **A body that isn't UTF-8 text** (a compressed or binary one, or a multipart body with a
+  binary file in it) is left alone, and `environment.note` says so if it held a name. The
+  request's head is still done.
+- **`--verbatim`** sends bytes exactly as given, so it can't be used with `--environment`.
+- Nothing changes in macros, login templates, signing, imports and checks, whose `{{name}}` are
+  their own, nor for WebSocket messages sent with `ws send`.
+
+With no environment chosen, none of this happens, and every byte goes out as it always did.
+
+**In the fuzzer** the template is replaced, position by position, before payloads go in. A position's own value
+(`§{{user}}§`) is replaced. A payload never is, nor is a name made of text inside and outside a
+position (`{{§user§}}`). A value that holds the marker is refused, since it would start a position: give
+another `--marker`. The run keeps the template as it was made, so `--background` and
+`fuzz resume` send the same one, even if the environment has changed. Its rules, and the values of its secrets, are
+as they are when it resumes.
+
+**Checks see what will be sent.** Values go in before the scope, Host header, line break and
+request line checks, for people and agents alike. A value with a line break can't be used in `-H`, and a rule
+can't write one into a request's line or headers: such a rule is left out, and `rules list` says why
+(`skipped`). An agent's rule is checked for a Host the scope doesn't list on every request, and so
+is a person's rule when an agent changed its environment last, even one saved with `--host-header-test`.
+
+#### Secret variables
+
+`--secret-env VAR` makes a variable secret: its value is read from that environment variable by the
+process that sends the request (for the proxy, as it was started), and isn't stored. In the app,
+or wherever a process can't be started with it set, `--store-secret` reads `VAR` once and keeps its value in the project file,
+as a profile's password can be. Anyone with the file can read it. A value is never given as an argument.
+
+- **It isn't shown.** `environment list` and `show` give its source, where it may go and, when it can't
+  be used, why (`problem`). `query` can't read the table. (That is why a project opened by
+  this version can't be opened by an older one, whose `query` could.)
+- **It isn't recorded.** The request holds `«auth::env:ENVIRONMENT:VARIABLE»` in its place, as it
+  holds a placeholder for an auth profile's secrets: in history, fuzz templates, `--show-request`, `rules test`, reports,
+  HAR files, proofs of concept and curl commands. The value goes in as the bytes are sent. A
+  request sent again from history (Replay, `send`, a scan, a retest) is filled in with the value there is then, with no
+  environment chosen. After the variable or its environment is renamed or removed, that fails.
+  Access tests remove it along with other credentials, and an error that would quote it doesn't.
+- **It goes only where you say.** `--origin` (required, repeatable) lists the only origins it is sent
+  to, and `--header` the only header it may be in. Without `--header` it can be anywhere in a request to
+  its origins, where a page might show it back. It never goes in a method, an HTTP version, a header's
+  name, a Host, Content-Length or Transfer-Encoding header, or the host a request is sent to. In a request
+  line it goes only after the target's first `/`, and can't hold a space or control character. Nor can it
+  be in a payload position. Anything else is refused before it is sent.
+- **In a rule**, the rule applies only to requests to the secret's origins; others go
+  out without it. A rule is left out (`skipped` in `rules list`) when its secret can't be read,
+  isn't for that header, or would go in a response or a WebSocket message.
+- **Responses are stored as received**, as for other secrets, so a site that sends the value back
+  puts it in history and output. Reports and HAR files mask it there (from 6 characters
+  up, like other known secrets). `--header` makes that less likely.
+- To change where a secret may go and keep its value, give only `--origin` and `--header` (one
+  not given again is removed).
+
+Each environment has an `origin`, who changed it last, and changes are logged in `setting_changes` (keys
+`environments`, and `environment` for the one in use). What an agent can do is in
+[MCP.md](MCP.md#tools).
+
 ### Match-and-replace rules (`rules`)
 
 A rule rewrites one place in a message. `--location` names the place, `--match` what to find
@@ -1749,6 +1863,9 @@ A rule that puts a host the scope doesn't list in the Host header (or makes the 
 target an absolute URL) is checked as before, structured or not: saving it warns a person and
 is refused through MCP without `--host-header-test`, and a request an agent's rule did that to
 isn't sent by the proxy, `send`, a fuzz run or a scan.
+
+`--replace` can hold an environment's variables, as `{{name}}`; see
+[Environments](#environments-environment).
 
 `--script FILE` in place of `--replace` has a script make the replacement, and `--location
 request --script FILE` has one decide what happens to each request; see [Scripts](#scripts).
