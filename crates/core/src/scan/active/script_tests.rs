@@ -630,6 +630,23 @@ fn an_encoded_body_of_the_base_request_hides_no_method() {
         let sent = read(&request("Content-Type: multipart/form-data; Boundary=Aa\r\n", body.as_bytes()));
         assert_eq!(sent.is_ok(), fine, "{data}");
     }
+    // A part's header may go on in the next line; the request's own may not.
+    for fold in ["\r\n ", "\r\n\t", "\n  "] {
+        let body = format!("--b\r\n{part}Content-Type: text/plain;{fold}charset=utf-16\r\n\r\nx\r\n--b--\r\n");
+        let sent = read(&request("Content-Type: multipart/form-data; boundary=b\r\n", body.as_bytes()));
+        assert!(sent.unwrap_err().contains("encoding that can't be checked"), "{fold:?}");
+    }
+    for fold in ["\r\n ", "\r\n\t"] {
+        let e = read(&request(&format!("Content-Type: text/plain;{fold}charset=utf-16\r\n"), b"a")).unwrap_err();
+        assert!(e.contains("goes on in another line"), "{fold:?}: {e}");
+    }
+    // Nor is a method in UTF-16 missed in a part that says no charset.
+    let wide: Vec<u8> = "DELETE".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let named = b"--b\r\nContent-Disposition: form-data; name=\"_method\"\r\n\r\n";
+    let body = [&named[..], &wide, b"\r\n--b--\r\n"].concat();
+    let wide = read(&request("Content-Type: multipart/form-data; boundary=b\r\n", &body)).unwrap().request;
+    assert_eq!(needs_opt_in(&wide, &[]).as_deref(), Some("DELETE"));
+    assert_eq!(needs_opt_in(&wide, &["DELETE".into()]), None);
     read(&request("Content-Encoding: identity\r\n", b"a=1")).unwrap();
     let upload = b"--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\
                    Content-Type: application/octet-stream\r\n\r\n\x00\xff<meta charset=utf-16>\r\n--b--\r\n";

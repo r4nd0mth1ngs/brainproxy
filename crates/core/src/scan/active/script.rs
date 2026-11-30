@@ -1007,6 +1007,12 @@ fn check_built(request: &[u8], base: &[u8], reframed: bool, site: &Site) -> Resu
     let unreadable = |_| "its request can't be read".to_string();
     let now = RawRequest::from_bytes(request.to_vec()).head().map_err(unreadable)?;
     let was = RawRequest::from_bytes(base.to_vec()).head().map_err(unreadable)?;
+    // Some servers take such a line for more of the header before it, and some refuse it or
+    // take it for one of its own: what is checked below would not be what they read.
+    let raw = RawRequest::from_bytes(request.to_vec());
+    if raw.split().0.windows(2).any(|w| w == b"\n " || w == b"\n\t") {
+        return Err("its request has a header that goes on in another line, which can be misread".into());
+    }
     // Where it goes, what becomes of the connection, and how the body is read stay as they
     // were. The length is written to fit the body, and is checked below.
     let fixed = |headers: &[(String, String)]| -> Vec<(String, String)> {
@@ -1248,9 +1254,12 @@ fn unreadable(request: &[u8], head: &RequestHead) -> bool {
             Some(b) => body.split(&format!("\n--{b}")).filter_map(|part| part.split("\n\n").next()).collect(),
             None => vec![&body],
         };
-        let lines = heads.iter().flat_map(|head| head.lines());
-        let typed = lines.filter(|line| line.to_ascii_lowercase().starts_with("content-type"));
-        charsets.extend(typed.filter_map(|line| parameter(line, "charset")));
+        for head in heads {
+            // A header's value may go on in the next line, which then starts with a space.
+            let head = head.replace("\n ", " ").replace("\n\t", " ");
+            let typed = head.lines().filter(|line| line.to_ascii_lowercase().starts_with("content-type"));
+            charsets.extend(typed.filter_map(|line| parameter(line, "charset")));
+        }
     }
     // Those that keep ASCII as it is, so a name or a word written in it reads the same.
     let known = [
@@ -1365,7 +1374,9 @@ pub(super) fn needs_opt_in(request: &[u8], included: &[String]) -> Option<String
     if body.to_ascii_lowercase().contains("content-disposition")
         && name.captures_iter(&body).any(|c| names_method(&url_decode(c[1].trim_matches('\''))))
     {
+        // Without its NULs, as a field in UTF-16 or UTF-32 may be read by its part's own charset.
         let verb = body
+            .replace('\0', "")
             .split(|c: char| !c.is_ascii_alphabetic())
             .map(str::to_ascii_uppercase)
             .find(|word| VERBS.contains(&word.as_str()) && !free(word));
