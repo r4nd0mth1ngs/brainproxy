@@ -280,5 +280,6 @@ export function removeQuestion(e: Environment): string {
   const n = e.variables.length;
   const rules = e.in_use ? " Match-and-replace rules use it: they will write {{names}} as typed." : "";
   const secrets = e.variables.some((v) => v.secret) ? " Requests in history that hold its secrets' placeholders can't be sent again." : "";
+  if (e.problem) return `Remove ${e.name}? Its variables can't be read, so they go without being shown.${rules}`;
   return `Remove ${e.name} and its ${n === 1 ? "variable" : `${n} variables`}?${rules}${secrets}`;
 }

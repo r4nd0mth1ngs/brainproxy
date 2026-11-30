@@ -208,8 +208,8 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
           </button>
           <button
             className="btn"
-            disabled={busy || !environment || !!nameProblem}
-            title={nameProblem ?? "Requests in history with its secrets' placeholders name the old one, so they can't be sent again as they are"}
+            disabled={busy || !environment || !!environment.problem || !!nameProblem}
+            title={environment?.problem ? "It can't be read, so it can't be renamed: remove it" : (nameProblem ?? "Requests in history with its secrets' placeholders name the old one, so they can't be sent again as they are")}
             onClick={rename}
           >
             Rename {environment?.name ?? ""}

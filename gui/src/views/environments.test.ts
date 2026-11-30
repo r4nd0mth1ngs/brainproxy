@@ -197,6 +197,7 @@ test("an environment that can't be read says so, and is never used", () => {
   const note = previewNote(broken, "staging", ["{{user}}"], "https://app.test");
   assert.ok(note?.warn && note.text === "staging can't be read, so nothing will be sent" && note.title === unread.problem);
   assert.ok(rulesNote(broken, "{{user}}")?.warn);
+  assert.ok(removeQuestion(unread).startsWith("Remove staging? Its variables can't be read") && !removeQuestion(unread).includes("0 variables"));
 });
 
 test("the dialog's picker lists the one shown before the list has it", () => {
