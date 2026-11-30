@@ -858,7 +858,7 @@ fn send(project: &Path, mut args: SendArgs, out: &Out) -> Result<(), Error> {
     }
     args.variables = variables.map(|v| v.report());
     if let Some(report) = &args.variables {
-        environment_cmd::warn_undefined(report, out);
+        environment_cmd::warn_left(report, out);
     }
     let count = args.race.or_else(|| (!args.also.is_empty() && args.sequence.is_none()).then_some(1));
     // What the group is called in errors.
@@ -902,7 +902,8 @@ fn send(project: &Path, mut args: SendArgs, out: &Out) -> Result<(), Error> {
     for (req, target) in &group {
         require_in_scope(&guard, target)?;
         send_opts.check_sni(target)?;
-        guard.vault.check_environments(req.as_bytes(), target)?;
+        let sni = brainproxy_core::http::client::sent_sni(send_opts.sni.as_deref(), target);
+        guard.vault.check_environments(req.as_bytes(), target, sni.as_deref())?;
         let warning = mcp::check_host_header(&send_opts, req.as_bytes(), target, args.req.host_header_test, out)?;
         host_warning = host_warning.or(warning);
     }

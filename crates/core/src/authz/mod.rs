@@ -768,6 +768,13 @@ impl Tester {
             write: false,
             rows: vec![],
         };
+        // A secret variable in the path or the body can't be taken off without asking for
+        // something else, and left on, every identity would be sent it.
+        if crate::environment::holds_secret(&strip_auth(&request, &self.cfg.known, &self.cfg.keep_cookies)) {
+            let why = "a secret variable in its path or body can't be taken off, so every identity would send it";
+            out.rows.push(Row::new(&owner_name, Verdict::Skipped, why));
+            return out;
+        }
 
         let (first_id, first) = match self.send(&owner_as, &request, &t.target).await {
             None => return out,

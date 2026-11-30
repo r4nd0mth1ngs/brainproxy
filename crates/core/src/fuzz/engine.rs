@@ -195,6 +195,13 @@ pub async fn run(
     } else {
         Default::default()
     });
+    // The secret variables' placeholders the template itself has: a payload makes none, whoever
+    // chose it (an agent's run may be one a person resumes).
+    let own: Arc<Vec<String>> = {
+        let values = vec![&b"\n"[..]; template.positions()];
+        let rendered = template.render(&values);
+        Arc::new(crate::environment::placeholders(&rendered).into_iter().map(|(_, ph)| ph).collect())
+    };
     let (template, plan, target, cfg) = (Arc::new(template), Arc::new(plan), Arc::new(target), Arc::new(cfg));
 
     let watcher = {
@@ -233,7 +240,7 @@ pub async fn run(
             rows.clone(),
             rules.clone(),
         );
-        let url_positions = url_positions.clone();
+        let (url_positions, own) = (url_positions.clone(), own.clone());
         let (template, plan, target, cfg, compiled, fuzzed) =
             (template.clone(), plan.clone(), target.clone(), cfg.clone(), compiled.clone(), fuzzed.clone());
         workers.push(tokio::spawn(async move {
@@ -287,8 +294,14 @@ pub async fn run(
                 let keep_cookies: Vec<&str> = fuzzed.0.iter().map(String::as_str).collect();
                 let keep_params: Vec<&str> = fuzzed.1.iter().map(String::as_str).collect();
                 // The rules see the request with its payloads in, then the session is applied.
-                let mut refused = None;
-                let ruled = match rules.as_ref().map(|r| r.request(client.options(), &target, request.clone())) {
+                let mut refused = crate::environment::placeholders(&request)
+                    .into_iter()
+                    .find(|(_, ph)| !own.contains(ph))
+                    .map(|(_, ph)| {
+                        Error::InvalidInput(format!("{ph}: a payload can't name a secret variable; not sent"))
+                    });
+                let rules = rules.as_ref().filter(|_| refused.is_none());
+                let ruled = match rules.map(|r| r.request(client.options(), &target, request.clone())) {
                     Some(Ok(ruled)) => {
                         request = ruled.bytes.clone();
                         Some(ruled)
@@ -299,7 +312,7 @@ pub async fn run(
                     }
                     None => None,
                 };
-                let by = rules.as_ref().zip(ruled.as_ref());
+                let by = rules.zip(ruled.as_ref());
                 // A request rule's script blocked or answered it: nothing is sent, so no session
                 // is applied (a re-login would send).
                 let stopped = ruled.as_ref().and_then(|r| r.stopped.as_ref());
@@ -360,7 +373,8 @@ pub async fn run(
                         res.error = Some(e.to_string());
                         // Refused before it went out (or its row couldn't be written): no row yet.
                         (cfg.store == StoreMode::All && row.is_none())
-                            .then(|| Capture::new("fuzz", &target, &request, None, None, Some(&e.to_string())))
+                            .then(|| crate::environment::broken(&request))
+                            .map(|unsent| Capture::new("fuzz", &target, &unsent, None, None, Some(&e.to_string())))
                     }
                 };
                 // A row written here says what the rules did to its request, as one written

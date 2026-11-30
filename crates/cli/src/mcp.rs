@@ -512,6 +512,12 @@ fn host_verdict(
     Ok(Some(warning))
 }
 
+/// Whether `text` could hold a secret variable's placeholder, as it is or escaped in JSON: a
+/// quick look, so that the project is opened only for a call that might.
+fn may_hold_secret(text: &[u8]) -> bool {
+    brainproxy_core::environment::holds_secret(text) || text.contains(&b'\\')
+}
+
 /// How long a cancelled or timed-out call may take to exit after SIGTERM (recording what it
 /// sent) before it is killed.
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
@@ -1078,6 +1084,18 @@ impl Server {
             Some(Value::String(_)) => return invalid(format!("{name} does not read stdin")),
             Some(_) => return invalid("stdin must be a string".into()),
         };
+        // A command that only reads (a `query` for the rows that hold one, say) keeps nothing.
+        let Hints(read_only, ..) = hints(&command);
+        if !read_only {
+            let given = argv.iter().map(String::as_bytes).chain(stdin.as_deref());
+            for text in given.filter(|text| may_hold_secret(text)) {
+                let checked = brainproxy_core::store::Store::open(&self.project)
+                    .and_then(|store| store.check_agent_placeholders(text));
+                if let Err(e) = checked {
+                    return Ok(failure(&command, e.kind(), &e.to_string()));
+                }
+            }
+        }
         let progress = match &params["_meta"]["progressToken"] {
             t @ (Value::String(_) | Value::Number(_)) => Some(t),
             _ => None,

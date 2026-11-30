@@ -606,6 +606,7 @@ impl Client {
     /// takes a while), so a request a signer fills is filled on the blocking pool.
     pub async fn fill_auth<'a>(&self, bytes: &'a [u8], target: &Target) -> Result<std::borrow::Cow<'a, [u8]>> {
         let Some(g) = &self.opts.guard else { return Ok(std::borrow::Cow::Borrowed(bytes)) };
+        g.vault.check_environments(bytes, target, self.sni(target).as_deref())?;
         if !g.vault.signs(bytes) {
             return g.vault.resolve(bytes, target);
         }
@@ -645,7 +646,13 @@ impl Client {
     /// or their HTTP/2 or HTTP/3 text form; auth placeholders stay. Callers that record a
     /// request before it goes out use this, so the row matches what is sent. (When HTTP/3
     /// can't be used, the exchange holds the request as it went over TCP instead.)
+    ///
+    /// One with a secret variable's placeholder that can't be filled in is refused here too, so
+    /// no row keeps it for someone whose process could fill it in to send again.
     pub fn recorded_request(&self, req: &RawRequest, target: &Target) -> Result<Vec<u8>> {
+        if let Some(g) = &self.opts.guard {
+            g.vault.check_environments(req.as_bytes(), target, self.sni(target).as_deref())?;
+        }
         if self.tries_h3(req) && target.is_tls() {
             return Ok(H2Request::from_raw_as(req.as_bytes(), target, "HTTP/3")?.recorded);
         }

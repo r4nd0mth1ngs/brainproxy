@@ -5,9 +5,11 @@
 //!
 //! The rules, the same wherever it is used:
 //!
-//! - `{{NAME}}` (no spaces) is replaced when the environment has a variable NAME. Anything
-//!   else in braces, a name it doesn't have included, is left exactly as it is.
-//! - `{{{{NAME}}}}` is `{{NAME}}` itself, for a NAME it has.
+//! - `{{NAME}}` (no spaces) is replaced by the environment's variable NAME. When it has none,
+//!   the request isn't sent (a rule isn't applied): a misspelt name would go out as it is, in
+//!   place of a credential, say.
+//! - `{{{{NAME}}}}` is `{{NAME}}` itself, whether or not the environment has a NAME.
+//! - Anything else in braces (`{{7*7}}`, `{{ NAME }}`) is no name, and is left exactly as it is.
 //! - It happens once: what a value holds is never looked at again.
 //!
 //! An ordinary variable's value goes in as text before anything checks the request, so the
@@ -53,8 +55,13 @@ pub(crate) const MARK: &str = "«auth::env:";
 
 const MAX_NAME: usize = 64;
 const MAX_ENVIRONMENTS: i64 = 100;
+/// How many of them, and how much of what they hold, an agent can make, so a person always
+/// has room.
+const MAX_BY_AGENTS: i64 = 20;
 const MAX_VARIABLES: usize = 500;
 const MAX_VALUE: usize = 64 * 1024;
+/// All the environments' variables as stored: every command that sends reads them all.
+const MAX_STORED: usize = 4 << 20;
 /// A small request can name a large value many times over.
 const MAX_EXPANDED: usize = 64 << 20;
 
@@ -63,6 +70,10 @@ pub struct Variable {
     pub name: String,
     #[serde(flatten)]
     pub value: Source,
+    /// Who set it last (gui, cli or mcp): a person's change to another variable of its
+    /// environment doesn't make an agent's value theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// Where a variable's value comes from.
@@ -98,6 +109,20 @@ pub struct Environment {
 /// Whether `text` holds a secret variable's placeholder.
 pub fn holds_secret(text: &[u8]) -> bool {
     find(text, MARK.as_bytes()).is_some()
+}
+
+/// `request`, which wasn't sent, as it is recorded: with nothing in place of any secret
+/// variable's placeholder it holds that would be filled in if the row were sent again. It is
+/// there because of whoever made the request (a page, an agent), not whoever sends it next.
+pub fn broken(request: &[u8]) -> Vec<u8> {
+    let (mut out, mut rest) = (Vec::with_capacity(request.len()), request);
+    while let Some(i) = find(rest, MARK.as_bytes()) {
+        out.extend_from_slice(&rest[..i]);
+        out.extend_from_slice("«auth::not-filled:".as_bytes());
+        rest = &rest[i + MARK.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
 }
 
 /// The text that stands in for a secret variable's value.
@@ -204,13 +229,19 @@ fn too_long(name: &str) -> Error {
 
 /// Headers that say where a request goes or how it is framed: what is in them is checked and
 /// recorded as it is, so a secret never goes there.
-fn framing_header(name: &str) -> bool {
+pub(crate) fn framing_header(name: &str) -> bool {
     matches!(name, "host" | "content-length" | "transfer-encoding")
 }
 
 impl Variable {
     /// What `environment list` and `show` say of it: never a secret's value.
     fn shown(&self) -> Value {
+        let mut out = self.shown_value();
+        out["origin"] = json!(self.origin);
+        out
+    }
+
+    fn shown_value(&self) -> Value {
         match &self.value {
             Source::Value(v) => json!({"name": self.name, "secret": false, "value": v}),
             Source::Secret(s) => {
@@ -263,10 +294,10 @@ impl Environment {
 #[derive(Debug, PartialEq)]
 enum Token<'a> {
     Text(&'a [u8]),
-    /// `{{NAME}}`, and the whole of it as written.
-    Name(&'a [u8], &'a [u8]),
-    /// `{{{{NAME}}}}`, likewise.
-    Escaped(&'a [u8], &'a [u8]),
+    /// The NAME of a `{{NAME}}`.
+    Name(&'a [u8]),
+    /// A `{{{{NAME}}}}`, the whole of it as written.
+    Escaped(&'a [u8]),
 }
 
 /// The name and the length of `open` NAME `close` at the start of `text`.
@@ -285,10 +316,10 @@ fn pieces(text: &[u8]) -> Vec<Token<'_>> {
     while let Some(i) = find(&text[at..], b"{{") {
         at += i;
         let rest = &text[at..];
-        let (token, len) = if let Some((name, len)) = braced(rest, b"{{{{", b"}}}}") {
-            (Token::Escaped(name, &rest[..len]), len)
+        let (token, len) = if let Some((_, len)) = braced(rest, b"{{{{", b"}}}}") {
+            (Token::Escaped(&rest[..len]), len)
         } else if let Some((name, len)) = braced(rest, b"{{", b"}}") {
-            (Token::Name(name, &rest[..len]), len)
+            (Token::Name(name), len)
         } else {
             at += 1;
             continue;
@@ -303,15 +334,31 @@ fn pieces(text: &[u8]) -> Vec<Token<'_>> {
     out
 }
 
+/// Whether an environment would change `text`, or refuse it.
+pub fn has_names(text: &str) -> bool {
+    pieces(text.as_bytes()).iter().any(|t| !matches!(t, Token::Text(_)))
+}
+
 /// The names in double braces in `text`.
 pub fn names(text: &str) -> BTreeSet<String> {
     pieces(text.as_bytes())
         .into_iter()
         .filter_map(|t| match t {
-            Token::Name(n, _) => Some(String::from_utf8_lossy(n).into_owned()),
+            Token::Name(n) => Some(String::from_utf8_lossy(n).into_owned()),
             _ => None,
         })
         .collect()
+}
+
+/// Says that `environment` doesn't have `names`, and what to do about it; None when there are none.
+fn undefined_text(environment: &str, names: &BTreeSet<String>) -> Option<String> {
+    let first = names.first()?;
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    Some(format!(
+        "environment {environment} has no variable {}: set it, or to write {{{{{first}}}}} itself, write \
+         {{{{{{{{{first}}}}}}}}}",
+        all.join(", ")
+    ))
 }
 
 /// A request's variables replaced by an environment's values, and what there is to say of it.
@@ -340,16 +387,25 @@ impl Expander {
         })
     }
 
+    /// `text` with its variables replaced, refused when it names one there isn't.
     pub fn text(&mut self, text: &str) -> Result<String> {
+        let out = self.bytes(text.as_bytes())?;
+        self.check_defined()?;
         // The pieces cut out are whole ASCII names, and a value is text.
-        String::from_utf8(self.bytes(text.as_bytes())?)
-            .map_err(|_| Error::InvalidInput("a variable's value isn't text".into()))
+        String::from_utf8(out).map_err(|_| Error::InvalidInput("a variable's value isn't text".into()))
+    }
+
+    fn check_defined(&self) -> Result<()> {
+        match undefined_text(&self.environment.name, &self.undefined) {
+            Some(why) => Err(Error::InvalidInput(format!("{why}; nothing was sent"))),
+            None => Ok(()),
+        }
     }
 
     /// `text` with its variables replaced. In a fuzz template each payload position is on its
     /// own, so a name is never made of text inside one and text outside it, and a position's
     /// value can't hold a secret: payloads would be made of its placeholder.
-    pub fn bytes(&mut self, text: &[u8]) -> Result<Vec<u8>> {
+    fn bytes(&mut self, text: &[u8]) -> Result<Vec<u8>> {
         let Some(marker) = self.marker.clone() else {
             let mut out = Vec::with_capacity(text.len());
             self.part(text, false, &mut out)?;
@@ -368,27 +424,23 @@ impl Expander {
 
     fn part(&mut self, text: &[u8], position: bool, out: &mut Vec<u8>) -> Result<()> {
         for token in pieces(text) {
-            let (name, whole, escaped) = match token {
+            let name = match token {
                 Token::Text(t) => {
                     out.extend_from_slice(t);
                     continue;
                 }
-                Token::Name(name, whole) => (name, whole, false),
-                Token::Escaped(name, whole) => (name, whole, true),
+                Token::Name(name) => name,
+                Token::Escaped(whole) => {
+                    out.extend_from_slice(&whole[2..whole.len() - 2]);
+                    continue;
+                }
             };
             let shown = String::from_utf8_lossy(name).into_owned();
             let Some(variable) = self.environment.get(name) else {
-                // As written, whichever way: no payload changes unless it names a variable.
-                out.extend_from_slice(whole);
-                if !escaped {
-                    self.undefined.insert(shown);
-                }
+                // Every one in the text is found before it is refused.
+                self.undefined.insert(shown);
                 continue;
             };
-            if escaped {
-                out.extend_from_slice(&whole[2..whole.len() - 2]);
-                continue;
-            }
             if position && matches!(variable.value, Source::Secret(_)) {
                 return Err(Error::InvalidInput(format!(
                     "secret variable {shown} is inside a payload position: put it outside the markers"
@@ -413,8 +465,9 @@ impl Expander {
         Ok(())
     }
 
-    /// A raw request with its variables replaced. A body that isn't UTF-8 text is left as it
-    /// is: bytes that happen to read `{{id}}` in a file or a compressed body are data.
+    /// A raw request with its variables replaced, refused when it names one there isn't. A body
+    /// that isn't UTF-8 text is left as it is, whatever it names: bytes that happen to read
+    /// `{{id}}` in a file or a compressed body are data.
     pub fn request(&mut self, raw: &[u8]) -> Result<Vec<u8>> {
         // Read as `send` reads one, whose head may have bare line feeds.
         let (head, body) = crate::http::request::split_head_body_lenient(raw);
@@ -422,25 +475,41 @@ impl Expander {
         if std::str::from_utf8(body).is_ok() {
             out.extend(self.bytes(body)?);
         } else {
-            self.body_skipped |= pieces(body).iter().any(|t| matches!(t, Token::Name(..)));
+            self.body_skipped |= pieces(body).iter().any(|t| !matches!(t, Token::Text(_)));
             out.extend_from_slice(body);
         }
+        self.check_defined()?;
         Ok(out)
     }
 
     /// What was done, for a command's output: names only.
     pub fn report(&self) -> Value {
-        let mut out = json!({"name": self.environment.name, "variables": self.used, "undefined": self.undefined});
+        let mut out = json!({"name": self.environment.name, "variables": self.used});
         if self.body_skipped {
             out["note"] = json!("the body isn't UTF-8 text, so variables in it were left as they are");
         }
         out
     }
+}
 
-    /// The names the environment doesn't have, which were left as they are.
-    pub fn undefined(&self) -> &BTreeSet<String> {
-        &self.undefined
+/// A raw request's body, read as [`Expander::request`] reads it.
+pub fn body(raw: &[u8]) -> &[u8] {
+    crate::http::request::split_head_body_lenient(raw).1
+}
+
+/// Refuses a request whose body changes when its head has a Transfer-Encoding: a chunk would no
+/// longer be as long as its size line says, so what follows could be read as another request.
+pub fn check_not_chunked(head: &[u8]) -> Result<()> {
+    let head = String::from_utf8_lossy(head);
+    let chunked = head.lines().skip(1).filter_map(|l| l.split_once(':'));
+    if chunked.into_iter().any(|(k, _)| k.trim().eq_ignore_ascii_case("transfer-encoding")) {
+        return Err(Error::InvalidInput(
+            "a variable can't be in the body of a request with Transfer-Encoding: its chunks' sizes would be wrong \
+             (send it with Content-Length)"
+                .into(),
+        ));
     }
+    Ok(())
 }
 
 /// Text stand-ins for the placeholders in a URL, which parsing would percent-encode. They are
@@ -494,15 +563,24 @@ impl Hidden {
 pub(crate) enum Part {
     /// As the rule has it: a regex rule's `$1` is a group.
     Text(String),
-    /// A variable's value (or a secret's placeholder), which is written as it is.
+    /// A variable's value, which is written as it is.
     Value(String),
+    /// A secret's placeholder, likewise.
+    Secret(String),
+}
+
+impl Part {
+    pub(crate) fn text(&self) -> &str {
+        let (Part::Text(text) | Part::Value(text) | Part::Secret(text)) = self;
+        text
+    }
 }
 
 /// A rule's replacement with its variables replaced.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Replacement {
     pub parts: Vec<Part>,
-    /// Some of the text is an agent's: a variable's, of an environment an agent changed last.
+    /// Some of the text is an agent's: the value of a variable an agent set.
     pub by_agent: bool,
     /// Where each secret in it may go: the rule applies only to requests that all of them can.
     pub secrets: Vec<SecretSource>,
@@ -521,21 +599,21 @@ impl Replacement {
         let mut plain = Vec::new();
         let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         let mut size = text.len();
+        let mut undefined = BTreeSet::new();
         for token in pieces(text.as_bytes()) {
-            let (name, whole) = match token {
+            let name = match token {
                 Token::Text(t) => {
                     plain.extend_from_slice(t);
                     continue;
                 }
-                Token::Escaped(name, whole) => {
-                    let known = environment.get(name).is_some();
-                    plain.extend_from_slice(if known { &whole[2..whole.len() - 2] } else { whole });
+                Token::Escaped(whole) => {
+                    plain.extend_from_slice(&whole[2..whole.len() - 2]);
                     continue;
                 }
-                Token::Name(name, whole) => (name, whole),
+                Token::Name(name) => name,
             };
             let Some(variable) = environment.get(name) else {
-                plain.extend_from_slice(whole);
+                undefined.insert(lossy(name));
                 continue;
             };
             let value = environment.written(variable, agent)?;
@@ -543,19 +621,33 @@ impl Replacement {
             if size > MAX_VALUE {
                 return Err(format!("with its variables replaced, its replacement is over {} KiB", MAX_VALUE >> 10));
             }
-            match &variable.value {
-                Source::Secret(s) => out.secrets.push(s.clone()),
-                Source::Value(_) => out.by_agent |= environment.origin.as_deref() == Some("mcp"),
-            }
+            let part = match &variable.value {
+                Source::Secret(s) => {
+                    out.secrets.push(s.clone());
+                    Part::Secret(value)
+                }
+                Source::Value(_) => {
+                    out.by_agent |= variable.origin.as_deref() == Some("mcp");
+                    Part::Value(value)
+                }
+            };
             if !plain.is_empty() {
                 out.parts.push(Part::Text(lossy(&std::mem::take(&mut plain))));
             }
-            out.parts.push(Part::Value(value));
+            out.parts.push(part);
+        }
+        if let Some(why) = undefined_text(&environment.name, &undefined) {
+            return Err(why);
         }
         if !plain.is_empty() || out.parts.is_empty() {
             out.parts.push(Part::Text(lossy(&plain)));
         }
         Ok(out)
+    }
+
+    /// Whether it wrote every placeholder in `part` itself.
+    pub(crate) fn wrote(&self, part: &[u8]) -> bool {
+        placeholders(part).iter().all(|(_, ph)| self.parts.iter().any(|p| matches!(p, Part::Secret(v) if v == ph)))
     }
 
     /// Whether every secret in it may go in a request to `host`, or to `origin` when it's known.
@@ -592,6 +684,12 @@ pub(crate) fn placeholders(text: &[u8]) -> Vec<(usize, String)> {
     out
 }
 
+/// The parts of a request (its line, headers and body) that hold a secret's placeholder.
+pub(crate) fn secret_parts(first: &str, headers: &[String], body: &[u8]) -> Vec<Vec<u8>> {
+    let head = std::iter::once(first).chain(headers.iter().map(String::as_str)).map(str::as_bytes);
+    head.chain([body]).filter(|part| holds_secret(part)).map(<[u8]>::to_vec).collect()
+}
+
 /// Why nothing in a request's `line` (the request line when `first`) can hold a secret where
 /// `at` is: what a check or a record goes by has to be what is sent.
 pub(crate) fn no_place(line: &[u8], first: bool, at: usize) -> Option<&'static str> {
@@ -604,6 +702,10 @@ pub(crate) fn no_place(line: &[u8], first: bool, at: usize) -> Option<&'static s
         // A target that is a URL names a host.
         let path = start.is_some_and(|s| line.get(s + 1) == Some(&b'/') && s + 1 < at);
         return (!path).then_some("in the request line a secret goes only after a target's leading /");
+    }
+    // A folded line is more of the header above it, a Host perhaps.
+    if line.first().is_some_and(|b| matches!(b, b' ' | b'\t')) {
+        return Some("a secret can't be in a folded header line");
     }
     let Some(colon) = line.iter().position(|&b| b == b':').filter(|&c| c < at) else {
         return Some("a secret can't be in a header's name");
@@ -660,6 +762,13 @@ impl Store {
         let count: i64 = tx.query_row("SELECT count(*) FROM environments", [], |r| r.get(0))?;
         if count >= MAX_ENVIRONMENTS {
             return Err(Error::InvalidInput(format!("a project holds at most {MAX_ENVIRONMENTS} environments")));
+        }
+        let by_agents: i64 =
+            tx.query_row("SELECT count(*) FROM environments WHERE origin = 'mcp'", [], |r| r.get(0))?;
+        if crate::provenance::origin() == "mcp" && by_agents >= MAX_BY_AGENTS {
+            return Err(Error::InvalidInput(format!(
+                "agents can make at most {MAX_BY_AGENTS} environments in a project; change one of those"
+            )));
         }
         let added = tx.execute(
             "INSERT INTO environments (name, origin) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
@@ -718,18 +827,29 @@ impl Store {
     ) -> Result<()> {
         check_variable_name(name)?;
         self.environment_edit(environment, |_, variables| {
+            let origin = Some(crate::provenance::origin().to_string());
             let at = variables.iter().position(|v| v.name == name);
             let value = match make(at.map(|i| &variables[i].value))? {
                 Source::Value(v) if v.len() > MAX_VALUE => return Err(too_long(name)),
+                // What is put in a request is never looked at again, but its placeholders are
+                // filled in. An agent's value can't hold so much as the start of one, which what
+                // is beside it could make whole.
+                Source::Value(v)
+                    if v.contains(crate::auth::MARK) || (crate::provenance::origin() == "mcp" && v.contains('«')) =>
+                {
+                    return Err(Error::InvalidInput(format!(
+                        "variable {name}: an ordinary value can't hold a placeholder («auth:...»), nor an agent's «"
+                    )))
+                }
                 Source::Value(v) => Source::Value(v),
                 Source::Secret(s) => Source::Secret(s.checked(name)?),
             };
             match at {
-                Some(i) => variables[i].value = value,
+                Some(i) => (variables[i].value, variables[i].origin) = (value, origin),
                 None if variables.len() >= MAX_VARIABLES => {
                     return Err(Error::InvalidInput(format!("an environment holds at most {MAX_VARIABLES} variables")))
                 }
-                None => variables.push(Variable { name: name.to_string(), value }),
+                None => variables.push(Variable { name: name.to_string(), value, origin }),
             }
             variables.sort_by(|a, b| a.name.cmp(&b.name));
             Ok(())
@@ -770,6 +890,18 @@ impl Store {
         edit(&tx, &mut variables)?;
         if variables != was.variables {
             let json = serde_json::to_string(&variables).map_err(|e| Error::InvalidInput(e.to_string()))?;
+            let others: i64 = tx.query_row(
+                "SELECT COALESCE(sum(length(CAST(variables AS BLOB))), 0) FROM environments WHERE name != ?1",
+                [name],
+                |r| r.get(0),
+            )?;
+            let limit = if crate::provenance::origin() == "mcp" { MAX_STORED / 2 } else { MAX_STORED };
+            if json.len() + usize::try_from(others).unwrap_or(usize::MAX) > limit {
+                return Err(Error::InvalidInput(format!(
+                    "a project's environments hold at most {} MiB in all (half of it when an agent adds to them)",
+                    MAX_STORED >> 20
+                )));
+            }
             tx.execute(
                 "UPDATE environments SET variables = ?1, origin = ?2, updated = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                  WHERE name = ?3",
@@ -779,6 +911,50 @@ impl Store {
         changed(&tx)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Refuses `text`, something an agent gives a command, when it holds the placeholder of a
+    /// secret variable an agent can't use. Its own process would never fill it in, but what it
+    /// saves (a macro, a Replay tab, an edit to a held request) a person's may send. Text that is
+    /// JSON is read as that too, as it can write any character as an escape.
+    pub fn check_agent_placeholders(&self, text: &[u8]) -> Result<()> {
+        fn strings(v: &Value, out: &mut Vec<u8>) {
+            match v {
+                Value::String(s) => out.extend_from_slice(s.as_bytes()),
+                Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+                Value::Object(o) => o.iter().for_each(|(k, v)| {
+                    out.extend_from_slice(k.as_bytes());
+                    out.push(b'\n');
+                    strings(v, out);
+                }),
+                _ => {}
+            }
+            out.push(b'\n');
+        }
+        let mut found = placeholders(text);
+        if let Ok(json) = serde_json::from_slice::<Value>(text) {
+            let mut decoded = Vec::new();
+            strings(&json, &mut decoded);
+            found.extend(placeholders(&decoded));
+        }
+        if found.is_empty() {
+            return Ok(());
+        }
+        let mut usable = BTreeSet::new();
+        for e in self.environments()? {
+            for v in &e.variables {
+                if matches!(&v.value, Source::Secret(s) if s.for_agents()) {
+                    usable.insert(placeholder(&e.name, &v.name));
+                }
+            }
+        }
+        match found.into_iter().find(|(_, ph)| !usable.contains(ph)) {
+            Some((_, ph)) => Err(Error::InvalidInput(format!(
+                "{ph}: an agent can use only secret variables read from {SECRET_ENV_PREFIX}* environment variables, \
+                 so it can't give this one to a command either"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Every secret value the environments hold or name, for a report to mask wherever it
@@ -795,7 +971,18 @@ impl Store {
     /// ones it had: so a request sent again from history has its placeholders filled.
     pub(crate) fn environments_fill_vault(&self, vault: &Vault) -> Result<()> {
         let mut secrets = Vec::new();
-        for e in self.environments()? {
+        let mut stmt = self.conn.prepare("SELECT name, variables, origin, updated FROM environments ORDER BY name")?;
+        let rows = stmt.query_map([], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for row in rows {
+            // One that can't be read has no secrets to fill in: it mustn't stop every command
+            // that sends, whether or not it uses an environment.
+            let e = match from_row(row) {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("brainproxy: {e}; its secrets aren't used");
+                    continue;
+                }
+            };
             for v in &e.variables {
                 let Source::Secret(s) = &v.value else { continue };
                 if let Ok(value) = s.read(false) {
@@ -853,8 +1040,11 @@ mod tests {
     use super::*;
 
     fn environment(variables: &[(&str, &str)]) -> Environment {
-        let variable =
-            |(name, value): &(&str, &str)| Variable { name: name.to_string(), value: Source::Value(value.to_string()) };
+        let variable = |(name, value): &(&str, &str)| Variable {
+            name: name.to_string(),
+            value: Source::Value(value.to_string()),
+            origin: None,
+        };
         Environment {
             name: "e".into(),
             variables: variables.iter().map(variable).collect(),
@@ -868,11 +1058,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_defined_name_in_double_braces_is_replaced() {
+    fn only_a_name_in_double_braces_is_replaced() {
         let vars = [("a", "1"), ("b.c-d_2", "2"), ("nested", "{{a}}"), ("open", "{{"), ("empty", "")];
         for (text, want) in [
             ("{{a}}{{b.c-d_2}}{{empty}}", "12"),
             ("{{nested}} {{{{nested}}}}", "{{a}} {{nested}}"),
+            // The way to send any name itself, one it doesn't have included.
+            ("{{{{missing}}}}", "{{missing}}"),
             // What a value holds and what follows it never make a name together.
             ("{{open}}a}}", "{{a}}"),
             ("{{{a}}}", "{1}"),
@@ -897,8 +1089,8 @@ mod tests {
             "{{1a}}",
             "{{a b}}",
             "{{é}}",
-            "{{missing}}",
-            "{{{{missing}}}}",
+            "{{ missing }}",
+            "{{{{7*7}}}}",
             "{{{{ a }}}}",
             "${a}",
             "%7B%7Ba%7D%7D",
@@ -909,10 +1101,30 @@ mod tests {
     }
 
     #[test]
-    fn a_report_says_what_was_replaced_and_what_was_not() {
+    fn a_name_there_isnt_is_refused_with_every_other_one() {
+        let refused = |f: &dyn Fn(&mut Expander) -> Result<()>| {
+            let mut x = Expander::new(environment(&[("a", "1")]), None).unwrap();
+            f(&mut x).unwrap_err().to_string()
+        };
+        let e = refused(&|x| x.text("{{a}}{{y}}{{x}}{{y}}{{{{z}}}}").map(drop));
+        assert!(e.contains("environment e has no variable x, y: set it"), "{e}");
+        assert!(e.contains("to write {{x}} itself, write {{{{x}}}}") && e.contains("nothing was sent"), "{e}");
+        // The head's and the body's together; a body that isn't text names nothing.
+        let e = refused(&|x| x.request(b"GET /{{x}} HTTP/1.1\n\n{{y}}").map(drop));
+        assert!(e.contains("no variable x, y:"), "{e}");
+        let mut x = Expander::new(environment(&[]), None).unwrap();
+        assert_eq!(x.request(b"GET / HTTP/1.1\n\n\xff{{y}}").unwrap(), b"GET / HTTP/1.1\n\n\xff{{y}}");
+        // A rule with one can't be applied.
+        let rule = |text: &str| Replacement::of(text, &environment(&[("a", "1")]), false);
+        assert!(rule("{{a}}{{x}}").unwrap_err().contains("environment e has no variable x:"));
+        assert_eq!(rule("{{{{x}}}}{{7*7}}").unwrap().parts, [Part::Text("{{x}}{{7*7}}".into())]);
+    }
+
+    #[test]
+    fn a_report_says_what_was_replaced() {
         let mut x = Expander::new(environment(&[("a", "1"), ("b", "2")]), None).unwrap();
-        x.text("{{a}}{{a}}{{x}}{{{{b}}}}{{{{y}}}}").unwrap();
-        assert_eq!(x.report(), json!({"name": "e", "variables": ["a"], "undefined": ["x"]}));
+        x.text("{{a}}{{a}}{{{{b}}}}{{{{y}}}}").unwrap();
+        assert_eq!(x.report(), json!({"name": "e", "variables": ["a"]}));
         // A body that isn't text is left alone, and said only when that mattered.
         assert_eq!(x.request(b"GET /{{a}} HTTP/1.1\n\n\xff").unwrap(), b"GET /1 HTTP/1.1\n\n\xff");
         assert!(x.report().get("note").is_none());
@@ -962,6 +1174,31 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_placeholder_is_none() {
+        let raw = format!("GET /{0}?{0}&«auth:p:token» HTTP/1.1\r\n\r\n", placeholder("e", "t"));
+        let out = broken(raw.as_bytes());
+        assert!(!holds_secret(&out) && String::from_utf8_lossy(&out).contains("«auth::not-filled:e:t»?«auth::not"));
+        assert_eq!(broken(b"GET / HTTP/1.1"), b"GET / HTTP/1.1");
+    }
+
+    #[test]
+    fn an_ordinary_value_holds_no_placeholder() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.environment_create("e").unwrap();
+        let mut set = |v: &str| store.environment_set("e", "v", |_| Ok(Source::Value(v.into())));
+        for v in ["«auth::env:e:t»", "x«auth:p:password»"] {
+            assert!(set(v).unwrap_err().to_string().contains("can't hold a placeholder"), "{v}");
+        }
+        // A person's own quotation marks are only that.
+        set("« bonjour »").unwrap();
+        // Nor does a rule's value pass for the secret it names.
+        let mut e = environment(&[("v", "«auth::env:e:t»")]);
+        e.variables[0].origin = Some("mcp".into());
+        let text = Replacement::of("{{v}}", &e, true).unwrap();
+        assert!(text.by_agent && !text.wrote("X: «auth::env:e:t»".as_bytes()));
+    }
+
+    #[test]
     fn a_secret_has_a_place_only_where_nothing_else_reads_it() {
         let at = |line: &str| line.find('S').unwrap();
         for (line, first) in [
@@ -980,12 +1217,54 @@ mod tests {
             ("S\r\n", true),
             ("XS: 1\r\n", false),
             (" S\r\n", false),
+            (" x: S\r\n", false),
             ("host : S\r\n", false),
             ("Content-Length: S\r\n", false),
             ("Transfer-Encoding: S\r\n", false),
         ] {
             assert!(no_place(line.as_bytes(), first, at(line)).is_some(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_secret_isnt_sent_under_another_tls_name() {
+        let vault = Vault::default();
+        let secret = |origins: &[&str]| VaultSecret {
+            placeholder: placeholder("e", "t"),
+            value: "v".into(),
+            origins: origins.iter().map(|o| o.to_string()).collect(),
+            header: None,
+        };
+        let target = Target::from_url("https://a.test").unwrap();
+        let raw = format!("GET / HTTP/1.1\r\nHost: a.test\r\nX: {}\r\n\r\n", placeholder("e", "t"));
+        let check = |sni| vault.check_environments(raw.as_bytes(), &target, sni);
+        vault.put_environments(vec![secret(&["https://a.test"])]);
+        assert!(check(None).is_ok());
+        assert!(check(Some("b.test")).unwrap_err().to_string().contains("routed by b.test"));
+        // Another scheme's origin isn't this one.
+        vault.put_environments(vec![secret(&["https://a.test", "http://b.test"])]);
+        assert!(check(Some("b.test")).is_err());
+        vault.put_environments(vec![secret(&["https://a.test", "https://b.test"])]);
+        assert!(check(Some("b.test")).is_ok());
+    }
+
+    #[test]
+    fn all_the_environments_of_a_project_fit_a_budget() {
+        let mut store = Store::open_in_memory().unwrap();
+        let value = "x".repeat(MAX_VALUE);
+        let mut set = || -> Result<()> {
+            for e in 0..4 {
+                store.environment_create(&format!("e{e}"))?;
+                for v in 0..20 {
+                    store.environment_set(&format!("e{e}"), &format!("v{v}"), |_| Ok(Source::Value(value.clone())))?;
+                }
+            }
+            Ok(())
+        };
+        assert!(set().unwrap_err().to_string().contains("at most 4 MiB in all"));
+        // Less than that can still be changed, and what there is removed.
+        store.environment_unset("e0", "v0").unwrap();
+        store.environment_set("e0", "small", |_| Ok(Source::Value("x".into()))).unwrap();
     }
 
     #[test]

@@ -1291,6 +1291,14 @@ async fn handle_request(ctx: &Arc<Ctx>, target: &Target, mut request: Vec<u8>, h
     let mut edited_by = Vec::new();
     // The request as the client sent it, when a rule changed it.
     let mut original_request = None;
+    // Only rules (and whoever edits a held request) put a secret variable in one. Any page the
+    // browser loads could otherwise have its value sent, and shown back to it.
+    if crate::environment::holds_secret(&request) {
+        let msg = "the browser's request holds a secret variable's placeholder, which only brainproxy writes: not sent";
+        let unsent = crate::environment::broken(&request);
+        send_capture(ctx, row(target, &unsent, None, None, Some(msg)), None).await;
+        return Ok(Reply::Error(error_response(502, "invalid_input", msg), false));
+    }
     if in_scope {
         let ruled = live.rules.request_to(Engine::Proxy, target, request);
         live.rule_failures.note(Engine::Proxy, &ruled.failed);

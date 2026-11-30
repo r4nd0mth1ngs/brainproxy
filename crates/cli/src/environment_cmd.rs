@@ -14,8 +14,9 @@ use crate::output::{escape_controls, Out};
 
 /// How variables are written.
 const SYNTAX: &str = "With --environment NAME, {{variable}} (no spaces) is replaced by that variable's value, \
-    once: what a value holds isn't looked at again. A name the environment doesn't have is left as it is and \
-    listed (environment.undefined). Write {{{{variable}}}} to send {{variable}} itself. Without --environment \
+    once: what a value holds isn't looked at again. With a name the environment doesn't have, nothing is sent. \
+    Write {{{{name}}}} to send {{name}} itself, whatever the name. Other braces, such as {{7*7}}, are left as \
+    they are, and so are fuzz payloads. Without --environment \
     nothing is replaced. A secret variable's value goes in only as the request is sent.";
 
 #[derive(Subcommand)]
@@ -111,6 +112,7 @@ fn person_only(what: &str, instead: &str) -> Result<(), Error> {
 
 pub fn environment(project: &Path, cmd: EnvironmentCmd, out: &Out) -> Result<(), Error> {
     let mut store = Store::open(project)?;
+    let changed = matches!(cmd, EnvironmentCmd::Set { .. });
     let name = match cmd {
         EnvironmentCmd::List => {
             let in_use = store.environment_in_use()?;
@@ -183,15 +185,24 @@ pub fn environment(project: &Path, cmd: EnvironmentCmd, out: &Out) -> Result<(),
                 "it decides what a person's rules send; give your own commands --environment instead",
             )?;
             store.environment_use(name.as_deref())?;
-            out.ok(json!({"in_use": name}), || match &name {
+            let mut data = json!({"in_use": name});
+            if let Some(w) = crate::proxy_cmd::environment_host_warning(&store, out)? {
+                data["host_warning"] = json!(w);
+            }
+            out.ok(data, || match &name {
                 Some(name) => format!("match-and-replace rules use environment {name}"),
                 None => "match-and-replace rules use no environment".into(),
             });
             return Ok(());
         }
     };
-    let shown = store.environment(&name)?.shown(store.environment_in_use()?.as_ref() == Some(&name));
-    out.ok(json!({"environment": shown}), || text(&shown));
+    let in_use = store.environment_in_use()?.as_ref() == Some(&name);
+    let shown = store.environment(&name)?.shown(in_use);
+    let mut data = json!({"environment": shown});
+    if let Some(w) = changed.then(|| crate::proxy_cmd::environment_host_warning(&store, out)).transpose()?.flatten() {
+        data["host_warning"] = json!(w);
+    }
+    out.ok(data, || text(&shown));
     Ok(())
 }
 
@@ -227,21 +238,10 @@ fn text(e: &Value) -> String {
     lines.join("\n")
 }
 
-/// Says on stderr, in text mode, which names an `--environment` didn't have: they were sent as
-/// they are. The JSON output has them in `environment.undefined`.
-pub fn warn_undefined(report: &Value, out: &Out) {
-    if out.json() {
-        return;
-    }
-    let names: Vec<&str> = report["undefined"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if !names.is_empty() {
-        eprintln!(
-            "warning: environment {} has no variable {}: left as it is",
-            report["name"].as_str().unwrap_or_default(),
-            names.join(", ")
-        );
-    }
-    if let Some(note) = report["note"].as_str() {
+/// Says on stderr, in text mode, what an `--environment` left alone (a body that isn't text).
+/// The JSON output has it in `environment.note`.
+pub fn warn_left(report: &Value, out: &Out) {
+    if let Some(note) = report["note"].as_str().filter(|_| !out.json()) {
         eprintln!("warning: {note}");
     }
 }

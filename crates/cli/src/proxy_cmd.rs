@@ -2621,7 +2621,6 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
                 "failures": failures,
                 "revisions": rule_revisions(&rules),
                 "environment": environment.as_ref().map(|e| &e.name),
-                "undefined_variables": undefined_variables(&rules, environment.as_ref()),
             });
             out.ok(data, || {
                 let mut text = serde_json::to_string_pretty(&rules).unwrap_or_default();
@@ -2882,7 +2881,6 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
         "failures": rule_failures(&store, &rules),
         "revisions": rule_revisions(&rules),
         "environment": environment.as_ref().map(|e| &e.name),
-        "undefined_variables": undefined_variables(&rules, environment.as_ref()),
     });
     if let Some(i) = edited {
         data["rule"] = json!(rules[i]);
@@ -3161,7 +3159,6 @@ fn test_rules(
     data["host"] = json!(host);
     if let Some(e) = &test.environment {
         data["environment"] = json!(e.name);
-        data["undefined_variables"] = undefined_variables(&tried, Some(e));
     }
     data["tried"] = json!(tried.iter().map(|r| r.id).collect::<Vec<_>>());
     if !skipped.is_empty() {
@@ -3181,18 +3178,6 @@ fn rule_failures(store: &Store, rules: &[Rule]) -> Value {
         Some(f)
     });
     Value::Array(failures.collect())
-}
-
-/// The variables each rule's replacement names that `environment`, the one its rules use,
-/// doesn't have: `[{"id", "names"}]`. They are written as they are.
-fn undefined_variables(rules: &[Rule], environment: Option<&Environment>) -> Value {
-    let Some(environment) = environment else { return json!([]) };
-    let undefined = rules.iter().filter_map(|r| {
-        let mut names = brainproxy_core::environment::names(&r.replace);
-        names.retain(|n| environment.variables.iter().all(|v| v.name != *n));
-        (!names.is_empty()).then(|| json!({"id": r.id, "names": names}))
-    });
-    Value::Array(undefined.collect())
 }
 
 /// The rules the proxy leaves out when it loads them (see [`breaks_head`], for a rule's
@@ -3239,6 +3224,23 @@ fn check_rule_host(store: &Store, rule: &Rule, test: bool, out: &Out) -> Result<
     }
     let host = rule_host(&guard, &names, rule, environment.as_ref());
     crate::mcp::check_host_setting(&format!("rule {}", rule.id), host, test, out)
+}
+
+/// Warns a person whose change to the environment in use (or to which one is) has an enabled
+/// rule put a Host the scope doesn't list on requests, as saving the rule would have. An
+/// agent's rules and values are checked on each request instead.
+pub(crate) fn environment_host_warning(store: &Store, out: &Out) -> Result<Option<String>, Error> {
+    if crate::mcp::in_tool_call() {
+        return Ok(None);
+    }
+    let rules: Vec<Rule> = store.setting(RULES_KEY)?;
+    let named = rules.iter().filter(|r| r.enabled && brainproxy_core::environment::has_names(&r.replace));
+    for rule in named {
+        if let Some(warning) = check_rule_host(store, rule, true, out)? {
+            return Ok(Some(warning));
+        }
+    }
+    Ok(None)
 }
 
 /// The Host the scope doesn't list that a request rule would put on requests: one its
@@ -3459,6 +3461,10 @@ pub fn intercept(project: &Path, cmd: InterceptCmd, out: &Out) -> Result<(), Err
             // The proxy sends an edited request where the held one was going, so a Host the edit
             // brings in is checked as `send` checks one; a Host the client sent stays as it was.
             let mut host_warning = None;
+            // The proxy may be a person's, which has secrets an agent can't use.
+            if let (Some(e), true) = (&edited, crate::mcp::in_tool_call()) {
+                store.check_agent_placeholders(e)?;
+            }
             if let (Some(e), "request") = (&edited, entry.direction.as_str()) {
                 let target = Target::from_url(&entry.url)?;
                 let opts = SendOptions { guard: Some(store.guard()?), ..Default::default() };

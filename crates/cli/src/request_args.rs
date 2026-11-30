@@ -113,7 +113,8 @@ pub struct RequestArgs {
     pub host_header_test: bool,
     /// Replace {{variable}} with this environment's value for it (`environment list`) in the
     /// request (its method, URL, headers and body) and --target, before anything checks them;
-    /// never in payloads. A name it doesn't have is left as it is, and listed. Match-and-replace
+    /// never in payloads. With a name it doesn't have, nothing is sent; {{{{name}}}} sends {{name}}
+    /// itself. Match-and-replace
     /// rules use it too. Without it nothing in the request is replaced. Not with --verbatim.
     #[arg(long, value_name = "NAME", conflicts_with = "verbatim")]
     pub environment: Option<String>,
@@ -179,9 +180,21 @@ impl RequestArgs {
         if given_target.as_ref().is_some_and(|t| environment::holds_secret(t.as_bytes())) {
             return Err(no_host());
         }
+        let mut body_replaced = false;
         let (mut req, inferred) = if let Some(url) = &self.url {
             let (method, url) = (filled(&self.method)?, filled(url)?);
-            let data = filled(self.data.as_deref().unwrap_or(""))?;
+            let given = self.data.as_deref().unwrap_or("");
+            let data = filled(given)?;
+            body_replaced = data != given;
+            // A value with the marker in it is refused; so is one with what stands in for it here.
+            let holds = |s: &str| s.contains(MARKER_SENTINEL);
+            let values = headers.iter().any(|(k, v)| holds(k) || holds(v)) || holds(&url) || holds(&data);
+            if self.environment.is_some() && template_marker.is_some() && values {
+                return Err(Error::InvalidInput(format!(
+                    "the request or a variable's value holds {MARKER_SENTINEL:?}, which would start a payload \
+                     position: pass the request in a file"
+                )));
+            }
             // Parsing the URL would percent-encode a secret's placeholder.
             let (url, hidden) = match self.environment {
                 Some(_) => Hidden::new(&url),
@@ -221,7 +234,11 @@ impl RequestArgs {
                 return Err(Error::InvalidInput("empty request; pass a FILE, stdin, or --url".into()));
             }
             let bytes = match variables {
-                Some(v) => v.request(&bytes)?,
+                Some(v) => {
+                    let new = v.request(&bytes)?;
+                    body_replaced = environment::body(&new) != environment::body(&bytes);
+                    new
+                }
                 None => bytes,
             };
             let mut req = RawRequest::from_bytes(bytes);
@@ -235,6 +252,10 @@ impl RequestArgs {
         };
         for name in &self.remove_header {
             req = req.remove_header(name);
+        }
+        // Once the headers given are in it.
+        if body_replaced {
+            environment::check_not_chunked(req.split().0)?;
         }
         // A removed Content-Length stays removed: the update would add it back for any body.
         let keeps_length = !self.remove_header.iter().any(|h| h.eq_ignore_ascii_case("content-length"));

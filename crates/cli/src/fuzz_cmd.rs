@@ -410,12 +410,13 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
     let (req, target) = prepared?;
     let variables = variables.map(|v| v.report());
     if let Some(report) = &variables {
-        crate::environment_cmd::warn_undefined(report, out);
+        crate::environment_cmd::warn_left(report, out);
     }
     let guard = crate::project_guard(project)?;
     crate::require_in_scope(&guard, &target)?;
     // Nor can a secret variable that doesn't go there be found out about request by request.
-    guard.vault.check_environments(req.as_bytes(), &target)?;
+    let sni = brainproxy_core::http::client::sent_sni(args.req.sni.as_deref(), &target);
+    guard.vault.check_environments(req.as_bytes(), &target, sni.as_deref())?;
     let opts = args.req.send_options(guard.clone())?;
     // So is a server name the scope doesn't list, before a row could say it was sent.
     opts.check_sni(&target)?;
@@ -846,6 +847,10 @@ fn resume(project: &Path, home: &Path, run: i64, out: &Out) -> Result<(), Error>
     let info = store.fuzz_run(run)?;
     let state = info["state"].as_str().unwrap_or("").to_string();
     if state == "paused" {
+        // The process that goes on with it may be a person's, with secrets an agent can't use.
+        if crate::mcp::in_tool_call() {
+            store.check_agent_placeholders(&store.fuzz_template(run)?)?;
+        }
         if !store.fuzz_transition(run, &["paused"], "running")? {
             return Err(Error::Conflict(format!("fuzz run {run} is {}", store.fuzz_state(run)?)));
         }

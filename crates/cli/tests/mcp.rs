@@ -1979,7 +1979,7 @@ fn an_agent_sends_with_its_own_environment_and_a_secret_the_server_offers() {
         "send",
         json!({"url": url, "headers": ["X-Api-Key: {{key}}"], "environment": "agent", "show_request": true}),
     );
-    assert_eq!(env["data"]["environment"], json!({"name": "agent", "variables": ["id", "key"], "undefined": []}));
+    assert_eq!(env["data"]["environment"], json!({"name": "agent", "variables": ["id", "key"]}));
     let text = env.to_string();
     assert!(!text.contains(SECRET) && text.contains("«auth::env:agent:key»"), "{text}");
     let sent = got.lock().unwrap().pop().unwrap();
@@ -1989,4 +1989,38 @@ fn an_agent_sends_with_its_own_environment_and_a_secret_the_server_offers() {
     assert!(err && env["error"]["message"].as_str().unwrap().contains("only in the x-api-key header"), "{env}");
     let (_, rows) = m.call("query", json!({"sql": "SELECT req_headers FROM history"}));
     assert!(!rows.to_string().contains(SECRET), "{rows}");
+
+    // What an agent saves, a person's process may send: the placeholder of a secret it can't
+    // use is refused in any argument or text, however JSON writes it. Reading is fine.
+    let person = std::process::Command::new(env!("CARGO_BIN_EXE_brainproxy"))
+        .env_remove("BRAINPROXY_MCP_CALL")
+        .env("OTHER_SECRET", SECRET)
+        .args(["--format", "json", "--project"])
+        .arg(&project)
+        .args(["environment", "create", "person"])
+        .output()
+        .unwrap();
+    assert!(person.status.success());
+    let theirs = std::process::Command::new(env!("CARGO_BIN_EXE_brainproxy"))
+        .env_remove("BRAINPROXY_MCP_CALL")
+        .args(["--format", "json", "--project"])
+        .arg(&project)
+        .args(["environment", "set", "person", "key", "--secret-env", "OTHER_SECRET", "--origin", &origin])
+        .output()
+        .unwrap();
+    assert!(theirs.status.success());
+    let tab = |ph: &str| format!("{{\"tabs\": [{{\"request\": \"GET / HTTP/1.1\\nX: {ph}\\n\\n\"}}]}}");
+    let escaped = "\\u00abauth::\\u0065nv:person:key\\u00bb";
+    for ph in ["«auth::env:person:key»", escaped, "«auth::env:gone:key»"] {
+        let (err, env) = m.call("replay_tabs_save", json!({"append": true, "stdin": tab(ph)}));
+        assert!(err && env["error"]["message"].as_str().unwrap().contains("an agent can use only"), "{ph}: {env}");
+    }
+    let r = m.request(
+        "tools/call",
+        json!({"name": "history_note", "arguments": {"id": 1, "text": "«auth::env:person:key»"}}),
+    );
+    assert!(r["result"]["isError"] == true && r.to_string().contains("an agent can use only"), "{r}");
+    ok(&mut m, "replay_tabs_save", json!({"append": true, "stdin": tab("«auth::env:agent:key»")}));
+    let sql = "SELECT count(*) FROM history WHERE req_headers LIKE '%«auth::env:person:key»%'";
+    ok(&mut m, "query", json!({"sql": sql}));
 }

@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::capture::decode_body_fully;
-use crate::environment::{Environment, Part, Replacement};
+use crate::environment::{secret_parts, Environment, Part, Replacement};
 use crate::error::{Error, Result};
 use crate::hooks::{with_bytes, Hook, HookKind, ScriptRef};
 use crate::http::client::SendOptions;
@@ -408,7 +408,7 @@ impl Replacer {
             match (part, m.groups) {
                 (Part::Text(text), Some(groups)) => groups.expand(text.as_bytes(), out),
                 // A variable's value has no group references, whatever it looks like.
-                (Part::Text(text) | Part::Value(text), _) => out.extend_from_slice(text.as_bytes()),
+                (part, _) => out.extend_from_slice(part.text().as_bytes()),
             }
         }
     }
@@ -435,10 +435,23 @@ fn replacement(rule: &Rule, environment: Option<&Environment>) -> std::result::R
         if !rule.location.is_request() {
             return Err(format!("a secret variable goes only in requests, so not in a {} rule", rule.location.name()));
         }
+        // Where no secret goes, the rule would have every request it applies to refused.
+        let name = rule.name.as_deref().map(str::trim).or_else(|| {
+            // A line it adds whole has its name written out.
+            let whole = rule.location == RuleLocation::RequestHeader && rule.pattern.is_empty();
+            let first = text.parts.iter().find(|_| whole)?;
+            matches!(first, Part::Text(_)).then(|| first.text().split_once(':'))?.map(|(name, _)| name.trim())
+        });
+        let header = rule.location == RuleLocation::RequestHeader;
+        if rule.location == RuleLocation::Method
+            || (header && name.is_some_and(|n| crate::environment::framing_header(&n.to_ascii_lowercase())))
+        {
+            return Err("a secret variable can't be in a request's method, or its Host, Content-Length or \
+                        Transfer-Encoding header"
+                .into());
+        }
         for only in text.secrets.iter().filter_map(|s| s.header.as_deref()) {
-            let header = rule.location == RuleLocation::RequestHeader
-                && rule.name.as_deref().is_none_or(|n| n.trim().eq_ignore_ascii_case(only.trim()));
-            if !header {
+            if !(header && name.is_none_or(|n| n.eq_ignore_ascii_case(only.trim()))) {
                 return Err(format!("a secret variable in it goes only in the {only} header"));
             }
         }
@@ -451,7 +464,7 @@ fn replacement(rule: &Rule, environment: Option<&Environment>) -> std::result::R
 pub fn with_variables(rule: &Rule, environment: Option<&Environment>) -> Rule {
     let mut rule = rule.clone();
     if let (ReplaceKind::Text, Ok(text)) = (rule.replacer, replacement(&rule, environment)) {
-        rule.replace = text.parts.iter().map(|(Part::Text(t) | Part::Value(t))| t.as_str()).collect();
+        rule.replace = text.parts.iter().map(Part::text).collect();
     }
     rule
 }
@@ -1280,7 +1293,14 @@ impl RuleSet {
                 }
             }
         }
-        let set = Self::compile_with(&rules, store.rules_environment(environment)?.as_ref())?;
+        // Not asked for when no rule has a variable: a resumed fuzz run whose environment is gone
+        // goes on, as its template has its values already.
+        let named = |r: &Rule| r.enabled && r.replacer.is_text() && crate::environment::has_names(&r.replace);
+        let environment = match rules.iter().any(named) {
+            true => store.rules_environment(environment)?,
+            false => None,
+        };
+        let set = Self::compile_with(&rules, environment.as_ref())?;
         Ok((!set.rules.is_empty()).then(|| Arc::new(set)))
     }
 
@@ -1927,9 +1947,30 @@ fn request_rules<'a>(
         // A script is called for each header or parameter of a name: one that failed after
         // another was rewritten leaves neither changed. (A body goes to it in one call.)
         let kept = cx.message.is_some().then(|| (first.clone(), headers.clone()));
+        // An agent's text rule could make a secret's placeholder of what it matched (`$1`), or
+        // move one, which a person's process would fill in: such a rule's changes don't stay.
+        let agents = match &rule.replacer {
+            Replacer::Text(text) if rule.origin.as_deref() == Some("mcp") || text.by_agent => {
+                Some((text, first.clone(), headers.clone(), body.clone()))
+            }
+            _ => None,
+        };
         let changed = request_rule(rule, &mut first, &mut headers, &mut body, &cx);
         if let Some((line, lines)) = kept.filter(|_| cx.failed.get()) {
             (first, headers) = (line, lines);
+        } else if let Some((_, line, lines, old)) = agents.filter(|(text, line, lines, old)| {
+            let before = secret_parts(line, lines, old);
+            let after = secret_parts(&first, &headers, &body);
+            changed && after.iter().any(|part| !before.contains(part) && !text.wrote(part))
+        }) {
+            (first, headers, body) = (line, lines, old);
+            if !run.quiet {
+                eprintln!(
+                    "brainproxy: match-and-replace rule {} left a request as it was: an agent's rule can't put a \
+                     secret variable in it or move one",
+                    rule.id
+                );
+            }
         } else if changed {
             body_changed |= rule.location == RuleLocation::RequestBody;
             changed_by.push(rule);

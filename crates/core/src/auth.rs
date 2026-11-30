@@ -611,12 +611,21 @@ struct VaultInner {
 
 impl VaultInner {
     /// See [`Vault::check_environments`].
-    fn check_environments(&self, raw: &[u8], target: &Target) -> Result<()> {
+    fn check_environments(&self, raw: &[u8], target: &Target, sni: Option<&str>) -> Result<()> {
         use crate::environment::{no_place, placeholders, MARK};
         if find(raw, MARK.as_bytes()).is_none() {
             return Ok(());
         }
         let origin = target.origin();
+        // The other sites a shared front end may route it to, by its Host, its request line or
+        // the TLS name, and what servers read differently. The scope may list such a host; each
+        // secret's origins must too.
+        let mut routed = crate::http::SendOptions { guard: None, ..Default::default() }.foreign_hosts(raw, target);
+        routed.extend(sni.map(str::to_string));
+        let lists = |e: &VaultEntry, host: &str| {
+            let mut origins = e.origins.iter().filter_map(|o| Target::from_url(o).ok());
+            origins.any(|t| t.scheme == target.scheme && t.host.eq_ignore_ascii_case(host))
+        };
         let check = |ph: &str, in_line: bool, header: Option<&str>, wrong: Option<&str>| {
             let no = |why: String| Err(Error::InvalidInput(format!("{ph}: {why}; not sent")));
             let Some(e) = self.entries.get(ph).filter(|e| e.environment) else {
@@ -638,6 +647,9 @@ impl VaultInner {
             if let Some(why) = wrong {
                 return no(why.to_string());
             }
+            if let Some(host) = routed.iter().find(|host| !lists(e, host)) {
+                return no(format!("the request may be routed by {host}, which isn't one of this secret's origins"));
+            }
             // It would end the request's target, so what follows would be read as more of the line.
             if in_line && e.value.contains(|c: char| c.is_whitespace() || c.is_control()) {
                 return no("its value holds a space or a control character, which a URL can't hold".into());
@@ -655,8 +667,12 @@ impl VaultInner {
                 check(&ph, i == 0, name.as_deref(), no_place(line, i == 0, at))?;
             }
         }
-        for (_, ph) in placeholders(body) {
-            check(&ph, false, None, None)?;
+        let in_body = placeholders(body);
+        for (_, ph) in &in_body {
+            check(ph, false, None, None)?;
+        }
+        if !in_body.is_empty() {
+            crate::environment::check_not_chunked(head)?;
         }
         Ok(())
     }
@@ -745,8 +761,9 @@ impl Vault {
     /// one with no value, or not sent to `target`, or outside its header, or where a secret
     /// never goes (see [`crate::environment::no_place`]). Nothing is sent; a command checks
     /// before it does anything, and every request is checked again as it goes out.
-    pub fn check_environments(&self, raw: &[u8], target: &Target) -> Result<()> {
-        self.0.lock().unwrap().check_environments(raw, target)
+    /// `sni` is the TLS server name sent in place of the target's host, if one is.
+    pub fn check_environments(&self, raw: &[u8], target: &Target, sni: Option<&str>) -> Result<()> {
+        self.0.lock().unwrap().check_environments(raw, target, sni)
     }
 
     /// The value behind a session placeholder that belongs in one header (a cookie, the
@@ -1010,7 +1027,7 @@ impl Vault {
             return Ok(Cow::Borrowed(raw));
         }
         let mut inner = self.0.lock().unwrap();
-        inner.check_environments(raw, target)?;
+        inner.check_environments(raw, target, None)?;
         // One-time codes are worked out now: a request re-sent from history gets a current one.
         let codes: Vec<(String, crate::totp::Generator)> = inner
             .totp

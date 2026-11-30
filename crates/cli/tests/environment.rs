@@ -102,11 +102,17 @@ struct Output {
 
 impl Env {
     fn new(name: &str) -> Self {
+        Self::with_scope(name, &["127.0.0.1"])
+    }
+
+    fn with_scope(name: &str, targets: &[&str]) -> Self {
         let dir = std::env::temp_dir().join(format!("bp-environment-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("proj")).unwrap();
         let env = Env { project: dir.join("proj/p.bpdb"), dir };
-        env.ok(&["engagement", "start", "--target", "127.0.0.1"]);
+        let targets: Vec<String> = targets.iter().map(|t| format!("--target={t}")).collect();
+        let args: Vec<&str> = targets.iter().map(String::as_str).collect();
+        env.ok(&[&["engagement", "start"][..], &args].concat());
         env
     }
 
@@ -206,10 +212,10 @@ fn environments_are_made_shown_changed_and_removed() {
     let find = |shown: &Value, name: &str| {
         shown["variables"].as_array().unwrap().iter().find(|v| v["name"] == name).cloned().unwrap_or_default()
     };
-    assert_eq!(find(&shown, "user"), json!({"name": "user", "secret": false, "value": "alice"}));
+    assert_eq!(find(&shown, "user"), json!({"name": "user", "secret": false, "value": "alice", "origin": "cli"}));
     // An origin is kept as it is compared; nothing of the value is shown.
     let token = json!({"name": "token", "secret": true, "stored": false, "env": FROM.0,
-        "origins": ["https://app.example.com"], "header": null});
+        "origins": ["https://app.example.com"], "header": null, "origin": "cli"});
     assert_eq!(find(&shown, "token"), token);
     // Without its variable set, it says why it can't be used.
     let unset = env.ok_as(&[], &["environment", "show", "staging"], None)["environment"].clone();
@@ -231,7 +237,7 @@ fn environments_are_made_shown_changed_and_removed() {
     env.ok(&[&["environment", "set", "staging", "kept"][..], &stored].concat());
     let moved = env.ok(&["environment", "set", "staging", "kept", "--origin", "https://b.test"]);
     let kept = find(&moved["environment"], "kept");
-    let want = json!({"name": "kept", "secret": true, "stored": true, "origins": ["https://b.test"], "header": null});
+    let want = json!({"name": "kept", "secret": true, "stored": true, "origins": ["https://b.test"], "header": null, "origin": "cli"});
     assert_eq!(kept, want);
 
     env.ok(&["environment", "use", "staging"]);
@@ -267,7 +273,7 @@ fn send_replaces_variables_everywhere_in_the_request_once() {
         "-H",
         "X-{{user}}: {{price}}{{empty}}",
         "-d",
-        "u={{user}}&t={{ user }}&m={{7*7}}&x={{missing}}&l={{{{user}}}}&q={{{{missing}}}}",
+        "u={{user}}&t={{ user }}&m={{7*7}}&l={{{{user}}}}&q={{{{missing}}}}&e={{{{7*7}}}}",
         "--show-request",
     ]);
     let got = server.one();
@@ -278,17 +284,17 @@ fn send_replaces_variables_everywhere_in_the_request_once() {
         "{got}"
     );
     assert!(got.contains("\r\nX-alice: $1.50\r\n"), "{got}");
-    let want = "u=alice&t={{ user }}&m={{7*7}}&x={{missing}}&l={{user}}&q={{{{missing}}}}";
+    let want = "u=alice&t={{ user }}&m={{7*7}}&l={{user}}&q={{missing}}&e={{{{7*7}}}}";
     assert_eq!(body(&got), want);
     assert!(got.contains(&format!("\r\nContent-Length: {}\r\n", want.len())), "{got}");
-    let report = json!({"name": "staging", "variables": ["base", "empty", "nested", "price", "user", "verb"], "undefined": ["missing"]});
+    let report = json!({"name": "staging", "variables": ["base", "empty", "nested", "price", "user", "verb"]});
     assert_eq!(sent["environment"], report);
 
-    // A raw request, with --target; text mode says which names there weren't.
+    // A raw request, with --target. {{{{who}}}} is a name there isn't, sent as {{who}}.
     let raw = post("/{{nested}}", "X-User: {{user}}\nContent-Length: 1\n", b"{\"u\":{{{user}}}}");
-    let args = ["send", "--environment", "staging", "--target", "{{base}}", "-H", "X-Who: {{who}}"];
+    let args = ["send", "--environment", "staging", "--target", "{{base}}", "-H", "X-Who: {{{{who}}}}"];
     let o = env.run_as(&[], "text", &args, Some(&raw));
-    assert!(o.code == 0 && o.all.contains("environment staging has no variable who: left as it is"), "{}", o.all);
+    assert!(o.code == 0, "{}", o.all);
     let got = server.one();
     assert!(got.starts_with("POST /{{user}} HTTP/1.1\r\n") && got.contains("\r\nX-Who: {{who}}\r\n"), "{got}");
     assert_eq!(body(&got), "{\"u\":{alice}}");
@@ -323,6 +329,50 @@ fn send_replaces_variables_everywhere_in_the_request_once() {
     assert!(o.code != 0 && o.all.contains("--verbatim"), "{}", o.all);
     assert!(env.refused(&[], &["send", "--environment", "nope", "--url", &url], None).starts_with("not_found:"));
     assert!(server.take().is_empty());
+}
+
+#[test]
+fn a_name_the_environment_doesnt_have_stops_the_request_wherever_it_is() {
+    let server = Server::start();
+    let env = Env::new("undefined");
+    let origin = server.origin();
+    env.staging(&origin);
+    let url = format!("{origin}/{{{{nope}}}}");
+    let marked = format!("{origin}/?q=§1§");
+    let send = ["send", "--environment", "staging"];
+    for more in [
+        &["--url", &url][..],
+        &["--url", &origin, "-X", "{{nope}}"],
+        &["--url", &origin, "-H", "X-T: {{nope}}"],
+        &["--url", &origin, "-d", "{{user}}{{nope}}"],
+        &["--url", &origin, "--target", "http://{{nope}}"],
+        // Said rather than what its host would be.
+        &["--url", "http://{{nope}}/"],
+    ] {
+        let e = env.refused(&[], &[&send[..], more].concat(), None);
+        assert!(e.starts_with("invalid_input:") && e.contains("environment staging has no variable nope"), "{e}");
+        assert!(e.contains("write {{{{nope}}}}") && e.contains("nothing was sent"), "{e}");
+    }
+    let raw = post("/{{b}}", "X-T: {{a}}\n", b"{{user}}{{c}}{{7*7}}");
+    let args = [&send[..], &["--target", &origin]].concat();
+    assert!(env.refused(&[], &args, Some(&raw)).contains("has no variable a, b, c:"));
+    // One request of a group stops them all, and a race or a sequence sends none.
+    let also = env.dir.join("also.http");
+    std::fs::write(&also, format!("GET /{{{{nope}}}} HTTP/1.1\nHost: 127.0.0.1:{}\n\n", server.port)).unwrap();
+    for how in [&["--race", "2"][..], &["--sequence", "separate"]] {
+        let args = [&send[..], &["--url", &origin, "--also", also.to_str().unwrap()], how].concat();
+        assert!(env.refused(&[], &args, None).contains("no variable nope"), "{how:?}");
+    }
+    let fuzz = ["fuzz", "run", "--environment", "staging", "--url", &marked, "-p", "list:{{nope}}", "-H"];
+    for more in [&["X-T: {{nope}}"][..], &["X-T: §{{nope}}§"], &["X-T: {{nope}}", "--background"]] {
+        assert!(env.refused(&[], &[&fuzz[..], more].concat(), None).contains("no variable nope"), "{more:?}");
+    }
+    assert!(server.take().is_empty());
+    assert_eq!(env.rows("SELECT (SELECT count(*) FROM history) + (SELECT count(*) FROM fuzz_runs)")[0][0], 0);
+    // A payload isn't one, and the name can still be sent.
+    env.ok(&[&fuzz[..], &["X-T: {{{{nope}}}}", "--no-encode"]].concat());
+    let got = server.one();
+    assert!(got.starts_with("GET /?q={{nope}} ") && got.contains("\r\nX-T: {{nope}}\r\n"), "{got}");
 }
 
 #[test]
@@ -459,8 +509,103 @@ fn a_persons_rule_is_checked_for_hosts_an_agents_environment_puts_in() {
     assert!(server.one().contains("\r\nHost: 127.0.0.1\r\n"));
     // The person said the Host they saved was meant, not whatever an agent makes of it later.
     set("evil.test");
-    let e = env.refused(&[], &["send", "--url", &origin], None);
-    assert!(e.contains("Host evil.test: an agent's rule"), "{e}");
+    let refused = || {
+        let e = env.refused(&[], &["send", "--url", &origin], None);
+        assert!(e.contains("Host evil.test: an agent's rule"), "{e}");
+    };
+    refused();
+    // Nor once the person changes something else there, which makes the environment theirs.
+    let shown = env.ok(&["environment", "set", "theirs", "other", "x"]);
+    assert_eq!(
+        (&shown["environment"]["origin"], &shown["environment"]["variables"][1]["origin"]),
+        (&json!("cli"), &json!("mcp"))
+    );
+    refused();
+    assert!(server.take().is_empty());
+}
+
+#[test]
+fn a_secret_goes_to_no_site_its_request_could_be_routed_to_but_its_origins() {
+    let server = Server::start();
+    let env = Env::with_scope("routed", &["127.0.0.1", "tenant.test"]);
+    let origin = server.origin();
+    env.staging(&origin);
+    let send =
+        ["send", "--environment", "staging", "--url", &origin, "-H", "X-T: {{token}}", "-H", "Host: tenant.test"];
+    // The scope lists that host, so it may be sent to; the secret's origins don't.
+    for who in [&[FROM][..], &[FROM, AGENT]] {
+        let e = env.refused(who, &send, None);
+        assert!(e.contains("may be routed by tenant.test"), "{e}");
+    }
+    let absolute = b"GET http://tenant.test/ HTTP/1.1\nHost: 127.0.0.1\nX-T: {{token}}\n\n";
+    let args = ["send", "--environment", "staging", "--target", &origin];
+    assert!(env.refused(&[FROM], &args, Some(absolute)).contains("may be routed by tenant.test"));
+    // A second request after the body is another way in. Nor can a payload name the host.
+    let two =
+        b"GET / HTTP/1.1\nHost: 127.0.0.1\nX-T: {{token}}\nContent-Length: 0\n\nGET /2 HTTP/1.1\r\nHost: x\r\n\r\n";
+    let more = [&args[..], &["--remove-header", "Content-Length"]].concat();
+    assert!(env.refused(&[FROM], &more, Some(two)).contains("a second request after the body"));
+    let fuzz = ["fuzz", "run", "--environment", "staging", "--url", &origin, "-H", "X-T: {{token}}", "-H"];
+    let e = env.refused(&[FROM], &[&fuzz[..], &["Host: §a§", "-p", "list:tenant.test"]].concat(), None);
+    assert!(e.contains("may be routed by"), "{e}");
+    assert!(server.take().is_empty());
+    env.ok(&["environment", "set", "staging", "token", "--origin", &origin, "--origin", "http://tenant.test"]);
+    env.ok(&send);
+    assert!(server.one().contains(&format!("\r\nX-T: {SECRET}\r\n")));
+}
+
+#[test]
+fn a_chunked_body_is_never_changed() {
+    let server = Server::start();
+    let env = Env::new("chunked");
+    let origin = server.origin();
+    env.staging(&origin);
+    let chunked = |chunk: &str| format!("{:x}\r\n{chunk}\r\n0\r\n\r\n", chunk.len());
+    let args = ["send", "--environment", "staging", "--target", &origin];
+    for name in ["{{user}}", "{{token}}", "{{{{user}}}}"] {
+        let raw = post("/", "Transfer-Encoding: chunked\n", chunked(name).as_bytes());
+        assert!(env.refused(&[FROM], &args, Some(&raw)).contains("chunks' sizes would be wrong"), "{name}");
+        // The header can come from a flag, and go with one.
+        let plain = post("/", "", chunked(name).as_bytes());
+        let more = [&args[..], &["-H", "Transfer-Encoding: chunked"]].concat();
+        assert!(env.refused(&[FROM], &more, Some(&plain)).contains("chunks' sizes would be wrong"), "{name}");
+    }
+    let data =
+        ["send", "--environment", "staging", "--url", &origin, "-d", "{{user}}", "-H", "transfer-encoding: chunked"];
+    assert!(env.refused(&[], &data, None).contains("chunks' sizes would be wrong"));
+    // As a request sent again from history is checked.
+    let raw = post("/", "Transfer-Encoding: chunked\n", chunked("«auth::env:staging:token»").as_bytes());
+    assert!(env.refused(&[FROM], &["send", "--target", &origin], Some(&raw)).contains("chunks' sizes"));
+    assert!(server.take().is_empty());
+    // With no name in the body, the head is still done.
+    let raw = post("/{{user}}", "Transfer-Encoding: chunked\nX-No-Length: 1\n", chunked("{{7*7}}").as_bytes());
+    env.ok_as(&[], &args, Some(&raw));
+    let got = server.one();
+    assert!(got.starts_with("POST /alice ") && got.ends_with(&chunked("{{7*7}}")), "{got}");
+}
+
+#[test]
+fn an_access_test_never_sends_a_secret_it_cant_take_off() {
+    let server = Server::start();
+    let env = Env::new("authz");
+    let origin = server.origin();
+    env.staging(&origin);
+    let path = format!("{origin}/{{{{token}}}}/me");
+    let send = ["send", "--environment", "staging", "-H", "Cookie: sid=abcdef123456", "--url"];
+    let in_path = env.ok(&[&send[..], &[&path]].concat())["id"].to_string();
+    let in_body = env.ok(&[&send[..], &[&origin, "-d", "{\"k\":\"{{token}}\"}"]].concat())["id"].to_string();
+    server.take();
+    for id in [&in_path, &in_body] {
+        let args = ["authz", "run", "--include-methods", "GET,POST", "--history-id", id];
+        let o = env.run_as(&[FROM], "json", &args, None);
+        assert_eq!(o.code, 0, "{}", o.all);
+    }
+    let rows = env.rows("SELECT verdict, reason FROM authz_results");
+    assert!(
+        rows.len() == 2
+            && rows.iter().all(|r| r[0] == "skipped" && r[1].as_str().unwrap().contains("can't be taken off")),
+        "{rows:?}"
+    );
     assert!(server.take().is_empty());
 }
 
@@ -674,7 +819,8 @@ fn a_secret_cant_change_where_a_request_goes_and_no_error_quotes_it() {
             assert!(o.all.contains("it isn't shown"), "{how:?}: {}", o.all);
         }
     }
-    // A payload that makes the request line odd is refused to an agent, which quotes the line.
+    // A payload that makes the request line odd stops its request for everyone: servers could
+    // read it differently. The error quotes the line as it is before the value is in it.
     let fuzzed = format!("{origin}/?q=§1§&k={{{{token}}}}");
     let fuzz = [
         "fuzz",
@@ -688,13 +834,18 @@ fn a_secret_cant_change_where_a_request_goes_and_no_error_quotes_it() {
         "list:a b",
         "--host-header-test",
     ];
-    env.ok(&fuzz);
-    let o = env.run_as(&[AGENT, FROM], "json", &fuzz[..fuzz.len() - 1], None);
-    assert!(o.json["data"]["run"]["errors"] == 1, "{}", o.all);
+    for (who, args) in [(&[FROM][..], &fuzz[..]), (&[AGENT, FROM], &fuzz[..fuzz.len() - 1])] {
+        let run = env.ok_as(who, args, None);
+        assert_eq!(run["run"]["errors"], 1, "{run}");
+    }
     let errors = env.rows("SELECT error FROM fuzz_results WHERE error IS NOT NULL");
-    let hidden = "(what the request makes of a secret variable's value)";
-    assert!(errors.len() == 1 && errors[0][0].as_str().unwrap().contains(hidden), "{errors:?}");
-    server.take();
+    assert!(
+        errors.len() == 2 && errors.iter().all(|e| e[0].as_str().unwrap().contains("may be routed by")),
+        "{errors:?}"
+    );
+    // HTTP/2 connections were opened above, but nothing was asked over them.
+    let got = server.take();
+    assert!(got.iter().all(|r| r == "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), "{got:?}");
     assert_eq!(env.files_hold("S3CRET"), Vec::<PathBuf>::new());
 }
 
@@ -706,7 +857,7 @@ fn the_fuzzer_replaces_its_template_but_never_payloads() {
     env.staging(&origin);
     let request = env.dir.join("proj/fuzz.http");
     let template = format!("POST /{{{{nested}}}} HTTP/1.1\nHost: 127.0.0.1:{}\n\n", server.port)
-        + "a=§{{user}}§&b=§x§&c={{§user§}}&d={{missing}}";
+        + "a=§{{user}}§&b=§x§&c={{§user§}}&d={{{{missing}}}}";
     std::fs::write(&request, template).unwrap();
     let fuzz = |more: &[&str]| {
         let args =
@@ -728,10 +879,7 @@ fn the_fuzzer_replaces_its_template_but_never_payloads() {
     ];
     let bodies: Vec<&str> = got.iter().map(|r| body(r)).collect();
     assert_eq!(bodies, expected);
-    assert_eq!(
-        run["environment"],
-        json!({"name": "staging", "variables": ["nested", "user"], "undefined": ["missing"]})
-    );
+    assert_eq!(run["environment"], json!({"name": "staging", "variables": ["nested", "user"]}));
     assert_eq!(run["run"]["config"]["environment"], "staging", "{run}");
 
     // In the background too, and nothing a value holds is replaced by the child: the request
@@ -854,7 +1002,7 @@ fn a_running_proxy_takes_up_the_environment_in_use_and_its_changes() {
     let rule = |name: &str, replace: &str| {
         env.ok(&["rules", "add", "--location", "request-header", "--name", name, "--replace", replace])
     };
-    rule("X-User", "{{user}}:{{gone}}:{{{{user}}}}");
+    rule("X-User", "{{user}}:{{7*7}}:{{{{gone}}}}");
     rule("X-Token", "{{token}}");
     // A value's `$1` is text, not a group; the rule's own still is one.
     env.ok(&["rules", "add", "--location", "path", "--match", "^/(old)", "--replace", "/$1-{{price}}"]);
@@ -862,25 +1010,32 @@ fn a_running_proxy_takes_up_the_environment_in_use_and_its_changes() {
     env.ok(&["rules", "add", "--location", "response-header", "--name", "X-Leak", "--replace", "{{token}}"]);
 
     let listen = env.ok(&["proxy", "start", "--listen", "127.0.0.1:0"])["listen"].as_str().unwrap().to_string();
-    let wait = || std::thread::sleep(Duration::from_millis(900));
-    wait();
-    through(&listen, server.port, "/old");
-    let got = server.one();
+    // Asks until the proxy has reloaded, which it does within a second, and returns that request.
+    let until = |path: &str, says: &str| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            through(&listen, server.port, path);
+            let got = server.one();
+            if got.contains(says) || Instant::now() > deadline {
+                assert!(got.contains(says), "{says}: {got}");
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let got = until("/old", "X-User");
     assert!(
-        got.contains("\r\nX-User: {{user}}:{{gone}}:{{{{user}}}}\r\n") && got.contains("\r\nX-Token: {{token}}\r\n"),
+        got.contains("\r\nX-User: {{user}}:{{7*7}}:{{{{gone}}}}\r\n") && got.contains("\r\nX-Token: {{token}}\r\n"),
         "{got}"
     );
     assert!(got.starts_with("GET /old-{{price}} "), "{got}");
 
     env.ok(&["environment", "use", "staging"]);
-    wait();
-    through(&listen, server.port, "/old");
-    let got = server.one();
-    assert!(got.contains("\r\nX-User: alice:{{gone}}:{{user}}\r\n"), "{got}");
+    let got = until("/old", "X-User: alice");
+    assert!(got.contains("\r\nX-User: alice:{{7*7}}:{{gone}}\r\n"), "{got}");
     assert!(got.contains(&format!("\r\nX-Token: {SECRET}\r\n")) && got.starts_with("GET /old-$1.50 "), "{got}");
     let listed = env.ok(&["rules", "list"]);
     assert_eq!(listed["environment"], "staging");
-    assert_eq!(listed["undefined_variables"], json!([{"id": 1, "names": ["gone"]}]));
     let skipped = listed["skipped"].as_array().unwrap();
     assert!(
         skipped.len() == 1
@@ -894,26 +1049,25 @@ fn a_running_proxy_takes_up_the_environment_in_use_and_its_changes() {
     // The rows have what was sent, with the placeholder for the secret.
     let deadline = Instant::now() + Duration::from_secs(10);
     let sql = "SELECT count(*) FROM history WHERE source = 'proxy' AND req_headers LIKE '%«auth::env:staging:token»%'";
-    while env.rows(sql)[0][0] != 1 && Instant::now() < deadline {
+    let rows = || env.rows(sql)[0][0].as_i64().unwrap();
+    while rows() == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(env.rows(sql)[0][0], 1);
+    assert!(rows() > 0);
 
     // A changed value, then another environment, whose names are its own.
     env.ok(&["environment", "set", "staging", "user", "dave"]);
-    wait();
-    through(&listen, server.port, "/");
-    assert!(server.one().contains("\r\nX-User: dave:"));
+    until("/", "\r\nX-User: dave:");
     env.ok(&["environment", "use", "prod"]);
-    wait();
-    through(&listen, server.port, "/");
-    let got = server.one();
-    assert!(got.contains("\r\nX-User: carol:") && got.contains("\r\nX-Token: {{token}}\r\n"), "{got}");
+    let got = until("/", "\r\nX-User: carol:");
+    // One it doesn't have leaves its rule out: the header isn't written as it is.
+    assert!(got.contains("\r\nX-User: carol:") && !got.contains("X-Token"), "{got}");
+    let skipped = env.ok(&["rules", "list"])["skipped"].clone();
+    let why = skipped.as_array().unwrap().iter().find(|s| s["id"] == 2).unwrap()["reason"].as_str().unwrap();
+    assert!(why.contains("environment prod has no variable token"), "{skipped}");
     // Removed while in use: rules are as written again.
     env.ok(&["environment", "remove", "prod"]);
-    wait();
-    through(&listen, server.port, "/");
-    assert!(server.one().contains("\r\nX-User: {{user}}:{{gone}}:{{{{user}}}}\r\n"));
+    until("/", "\r\nX-User: {{user}}:{{7*7}}:{{{{gone}}}}\r\n");
     assert_eq!(env.files_hold(SECRET), Vec::<PathBuf>::new());
 
     // `send` with an environment of its own has its rules use that one.
@@ -941,8 +1095,13 @@ fn a_running_proxy_takes_up_the_environment_in_use_and_its_changes() {
         &["rules", "test", "--rule", "1", "--environment", "qa"],
         Some(b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n"),
     );
-    assert!(tried["request"]["result"]["content"].as_str().unwrap().contains("X-User: erin:{{gone}}"), "{tried}");
-    assert_eq!((&tried["environment"], &tried["undefined_variables"][0]["names"]), (&json!("qa"), &json!(["gone"])));
+    assert!(
+        tried["request"]["result"]["content"].as_str().unwrap().contains("X-User: erin:{{7*7}}:{{gone}}"),
+        "{tried}"
+    );
+    assert_eq!(tried["environment"], "qa");
+    let e = env.refused(&[], &["rules", "test", "--rule", "2", "--environment", "qa"], Some(b"GET / HTTP/1.1\r\n\r\n"));
+    assert!(e.contains("environment qa has no variable token"), "{e}");
 }
 
 #[test]
@@ -1044,6 +1203,232 @@ fn an_agent_uses_only_its_own_secrets_and_environments() {
     env.ok(&["environment", "use", "staging"]);
     env.ok_as(&[FROM, other], &["send", "--url", &origin], None);
     assert!(!server.one().contains("X-R"));
+}
+
+#[test]
+fn an_agent_cant_have_a_persons_process_use_a_secret_it_cant() {
+    let server = Server::start();
+    let env = Env::new("deferred");
+    let origin = server.origin();
+    env.staging(&origin);
+    env.ok(&["environment", "set", "staging", "kept", "--secret-env", FROM.0, "--store-secret", "--origin", &origin]);
+    let (person, usable) = ("«auth::env:staging:kept»", "«auth::env:staging:token»");
+
+    // Its rule can't put a placeholder together from what it matches, or move one, when a
+    // person's process applies it.
+    let rule = |args: &[&str]| {
+        env.ok_as(&[AGENT, FROM], &[&["rules", "add", "--applies-to", "send", "--location"][..], args].concat(), None)
+    };
+    rule(&["request-header", "--name", "X-Made", "--match", "^(.*)$", "--replace", "«auth::${1}staging:kept»"]);
+    rule(&["request-header", "--match", "^X-Own: (.*)$", "--replace", "X-Moved: $1"]);
+    rule(&["request-header", "--name", "X-Plain", "--match", "^a$", "--replace", "b"]);
+    rule(&["query-param", "--name", "q", "--match", "^(zz)?.*$", "--replace", "«auth:$1:env:staging:kept»"]);
+    rule(&["request-header", "--name", "X-Two", "--match-kind", "literal", "--match", "go", "--replace", "«auth:ZZ"]);
+    let two = ["--match", "ZZ", "--replace", ":env:staging:kept»"];
+    rule(&[&["request-header", "--name", "X-Two", "--match-kind", "literal"][..], &two].concat());
+    let raw = format!("GET /?q=shoes HTTP/1.1\nHost: 127.0.0.1\nX-Made: env:\nX-Own: {person}\nX-Plain: a\n\n");
+    env.ok_as(&[FROM], &["send", "--target", &origin], Some(raw.as_bytes()));
+    let got = server.one();
+    assert!(got.contains("\r\nX-Made: env:\r\n") && got.contains(&format!("\r\nX-Own: {SECRET}\r\n")), "{got}");
+    assert!(got.starts_with("GET /?q=shoes ") && got.matches(SECRET).count() == 1, "{got}");
+    let e = env.refused(&[FROM], &["send", "--url", &origin, "-H", "X-Two: go"], None);
+    assert!(e.contains("«auth:ZZ") && server.take().is_empty(), "{e}");
+    // What has nothing to do with one still applies.
+    assert!(!got.contains("X-Moved") && got.contains("\r\nX-Plain: b\r\n"), "{got}");
+    env.ok(&["rules", "clear"]);
+
+    // Nor can an ordinary value of its own be part of one, or a run of its own that a person
+    // resumes make one of its payloads. No row keeps one for a person to send again.
+    env.ok_as(&[AGENT], &["environment", "create", "mine"], None);
+    for value in [person, "«auth::en"] {
+        assert!(env
+            .refused(&[AGENT], &["environment", "set", "mine", "v", value], None)
+            .contains("can't hold a placeholder"));
+    }
+    let raw = "GET /?q=«auth::§x§:staging:kept» HTTP/1.1\nHost: 127.0.0.1\n\n";
+    for who in [&[AGENT, FROM][..], &[FROM]] {
+        let args = ["fuzz", "run", "--target", &origin, "-p", "list:env", "--no-encode", "-"];
+        let run = env.ok_as(who, &args, Some(raw.as_bytes()));
+        assert_eq!(run["run"]["errors"], 1, "{run}");
+    }
+    let sql = "SELECT CAST(request AS TEXT), error FROM history WHERE source = 'fuzz'";
+    for row in env.rows(sql) {
+        assert!(
+            !row[0].as_str().unwrap().contains("«auth::env:")
+                && row[1].as_str().unwrap().contains("a payload can't name"),
+            "{row}"
+        );
+    }
+    assert!(env
+        .refused(&[AGENT, FROM], &["send", "--target", &origin], Some(raw.replace("§x§", "env").as_bytes()))
+        .contains("no value"));
+    assert_eq!(env.rows("SELECT count(*) FROM history WHERE instr(CAST(request AS TEXT), 'auth::env:staging:kept') > 0 AND origin = 'mcp'")[0][0], 0);
+    assert!(server.take().is_empty());
+
+    // Nor does a run a person paused go on for it.
+    let url = format!("{origin}/?q=§1§");
+    let run = |header: &str| {
+        let args = [
+            "fuzz",
+            "run",
+            "--environment",
+            "staging",
+            "--url",
+            &url,
+            "-H",
+            header,
+            "-p",
+            "range:1-500",
+            "-c",
+            "1",
+            "--rate",
+            "10",
+            "--background",
+        ];
+        let id = env.ok(&args)["run"]["id"].to_string();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while env.run_as(&[], "json", &["fuzz", "pause", &id], None).code != 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        id
+    };
+    let (theirs, shared) = (run("X-T: {{kept}}"), run("X-T: {{token}}"));
+    assert!(env.refused(&[AGENT, FROM], &["fuzz", "resume", &theirs], None).contains("an agent can use only"));
+    env.ok_as(&[AGENT, FROM], &["fuzz", "resume", &shared], None);
+    for id in [&theirs, &shared] {
+        env.ok(&["fuzz", "stop", id]);
+    }
+
+    // Nor does a held request it edits, which the person's proxy sends.
+    let listen = env.ok(&["proxy", "start", "--listen", "127.0.0.1:0"])["listen"].as_str().unwrap().to_string();
+    // Nor does the proxy fill in one a page put in a request, or keep it to be sent again.
+    let port = server.port;
+    let mut page = TcpStream::connect(&listen).unwrap();
+    let body = format!("text={usable}");
+    let head =
+        format!("POST http://127.0.0.1:{port}/comment HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    write!(page, "{head}Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut answer = String::new();
+    page.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 502") && answer.contains("which only brainproxy writes"), "{answer}");
+    let sql = "SELECT CAST(request AS TEXT) FROM history WHERE path = '/comment'";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while env.rows(sql).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let rows = env.rows(sql);
+    assert!(
+        rows.len() == 1 && rows[0][0].as_str().unwrap().contains("text=«auth::not-filled:staging:token»"),
+        "{rows:?}"
+    );
+    env.ok(&["intercept", "enable"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    server.take();
+    let browser = std::thread::spawn(move || through(&listen, port, "/held"));
+    let held = env.ok(&["intercept", "list", "--wait", "15"]);
+    let id = held["items"][0]["id"].to_string();
+    let edit = |ph: &str| format!("GET /edited HTTP/1.1\nHost: 127.0.0.1:{port}\nX-T: {ph}\nConnection: close\n\n");
+    let forward = ["intercept", "forward", &id, "--file", "-"];
+    let e = env.refused(&[AGENT, FROM], &forward, Some(edit(person).as_bytes()));
+    assert!(e.contains("an agent can use only"), "{e}");
+    assert!(server.take().is_empty(), "still held");
+    env.ok_as(&[AGENT, FROM], &forward, Some(edit(usable).as_bytes()));
+    browser.join().unwrap();
+    assert!(server.one().contains(&format!("\r\nX-T: {SECRET}\r\n")));
+}
+
+#[test]
+fn a_rule_with_a_secret_where_none_can_go_is_left_out() {
+    let server = Server::start();
+    let env = Env::new("norule");
+    let origin = server.origin();
+    env.staging(&origin);
+    let bound = ["--secret-env", FROM.0, "--origin", &origin, "--header", "Authorization"];
+    env.ok(&[&["environment", "set", "staging", "bound"][..], &bound].concat());
+    env.ok(&["environment", "use", "staging"]);
+    let rule = |args: &[&str]| {
+        env.ok(&[&["rules", "add", "--applies-to", "send", "--location"][..], args].concat());
+    };
+    rule(&["method", "--replace", "{{token}}"]);
+    rule(&["request-header", "--name", "host", "--replace", "{{token}}"]);
+    rule(&["request-header", "--replace", "Content-Length: {{token}}"]);
+    rule(&["request-header", "--replace", "X-Other: {{bound}}"]);
+    rule(&["request-header", "--replace", "Authorization: Bearer {{bound}}"]);
+    let skipped = env.ok(&["rules", "list"])["skipped"].clone();
+    let ids: Vec<i64> = skipped.as_array().unwrap().iter().filter_map(|s| s["id"].as_i64()).collect();
+    assert_eq!(ids, [1, 2, 3, 4], "{skipped}");
+    env.ok(&["send", "--url", &origin]);
+    let got = server.one();
+    assert!(got.starts_with("GET / ") && got.contains(&format!("\r\nAuthorization: Bearer {SECRET}\r\n")), "{got}");
+}
+
+#[test]
+fn a_person_is_warned_when_a_variable_has_a_rule_send_another_host() {
+    let env = Env::new("warned");
+    env.ok(&["environment", "create", "e"]);
+    env.ok(&["environment", "set", "e", "vhost", "127.0.0.1"]);
+    env.ok(&["environment", "use", "e"]);
+    env.ok(&["rules", "add", "--location", "request-header", "--name", "Host", "--replace", "{{vhost}}"]);
+    let set = |v: &str| env.ok(&["environment", "set", "e", "vhost", v]);
+    assert!(set("127.0.0.1").get("host_warning").is_none());
+    assert!(set("evil.test")["host_warning"].as_str().unwrap().contains("evil.test"));
+    env.ok(&["environment", "use", "--none"]);
+    assert!(env.ok(&["environment", "use", "e"])["host_warning"].as_str().unwrap().contains("evil.test"));
+}
+
+#[test]
+fn a_value_cant_start_a_payload_position() {
+    let server = Server::start();
+    let env = Env::new("sentinel");
+    env.staging(&server.origin());
+    env.ok(&["environment", "set", "staging", "v", "bpmarkerx7qAbpmarkerx7q"]);
+    let url = format!("{}/?a={{{{v}}}}&b=§1§", server.origin());
+    let e = env.refused(&[], &["fuzz", "run", "--environment", "staging", "--url", &url, "-p", "list:P"], None);
+    assert!(e.contains("would start a payload position") && server.take().is_empty(), "{e}");
+}
+
+#[test]
+fn a_stopped_run_goes_on_after_its_environment_is_renamed() {
+    let server = Server::start();
+    let env = Env::new("renamed");
+    env.staging(&server.origin());
+    let url = format!("{}/{{{{user}}}}?q=§1§", server.origin());
+    let args = [
+        "fuzz",
+        "run",
+        "--environment",
+        "staging",
+        "--url",
+        &url,
+        "-p",
+        "range:1-200",
+        "-c",
+        "1",
+        "--rate",
+        "20",
+        "--background",
+    ];
+    let id = env.ok(&args)["run"]["id"].to_string();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while server.got.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    env.ok(&["fuzz", "stop", &id]);
+    let state = || env.ok(&["fuzz", "status", &id])["run"]["state"].as_str().unwrap().to_string();
+    while state() != "stopped" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    server.take();
+    env.ok(&["environment", "rename", "staging", "qa"]);
+    // Its template has the values already, and no rule needs the environment.
+    env.ok(&["fuzz", "resume", &id]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while server.got.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    env.ok(&["fuzz", "stop", &id]);
+    let got = server.take();
+    assert!(!got.is_empty() && got.iter().all(|r| r.starts_with("GET /alice?q=")), "{got:?}");
 }
 
 #[test]
