@@ -52,7 +52,8 @@ fn a_given_body_is_framed_afresh() {
     let r = build_at(chunked, None, json!({"body": ""})).unwrap();
     assert_eq!(r, "POST / HTTP/1.1\r\nHost: a.test\r\nContent-Length: 0\r\n\r\n");
     // Left alone, it goes as it was.
-    assert_eq!(build_at(chunked, None, json!({})).unwrap(), chunked);
+    let chunked = chunked.replace("Content-Encoding: gzip\r\n", "");
+    assert_eq!(build_at(&chunked, None, json!({})).unwrap(), chunked);
 }
 
 #[test]
@@ -529,4 +530,122 @@ fn an_agents_scan_runs_only_what_a_person_added() {
         drop(Release([agents.rules(), persons.rules()].concat()));
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Of parts with one name, some applications take the first and some the last: one that holds a
+/// placeholder stays as many-th of as many.
+#[test]
+fn a_placeholder_keeps_its_place_among_parts_of_its_name() {
+    let pass = "\u{ab}auth:p:password\u{bb}";
+    let post = |content_type: &str, body: &str| {
+        format!(
+            "POST /a?k=1&k=\u{ab}auth:p:var:t\u{bb} HTTP/1.1\r\nHost: a.test\r\nCookie: sid=1; sid={pass}\r\n\
+             Content-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let form = post("application/x-www-form-urlencoded", &format!("f=public&f={pass}"));
+    for v in [
+        json!({"body": format!("f={pass}&f=public")}),
+        json!({"body": format!("f={pass}")}),
+        json!({"body": format!("f=public&f={pass}&f=x")}),
+        json!({"body": format!("f=public&%66=x&f={pass}")}),
+        json!({"headers": {"Cookie": format!("sid={pass}; sid=1")}}),
+        json!({"headers": {"Cookie": format!("sid={pass}")}}),
+    ] {
+        let e = build_at(&form, None, v.clone()).expect_err(&v.to_string());
+        assert!(e.contains("auth placeholder"), "{v}: {e}");
+    }
+    build_at(&form, None, json!({"body": format!("f=x&g=1&f={pass}")})).unwrap();
+    let part = |value: &str| format!("--b\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\n{value}\r\n");
+    let multipart = post("multipart/form-data; boundary=b", &format!("{}{}--b--\r\n", part("public"), part(pass)));
+    let swapped = format!("{}{}--b--\r\n", part(pass), part("public"));
+    assert!(build_at(&multipart, None, json!({"body": swapped})).is_err());
+    assert!(build_at(&multipart, None, json!({"headers": {"X-A": "1"}})).is_ok());
+}
+
+/// What a request takes over from the base request is checked as what it gives is.
+#[test]
+fn an_encoded_body_of_the_base_request_hides_no_method() {
+    use std::io::Write;
+    let request = |headers: &str, body: &[u8]| {
+        let head = format!("POST / HTTP/1.1\r\nHost: a.test\r\n{headers}Content-Length: {}\r\n\r\n", body.len());
+        [head.as_bytes(), body].concat()
+    };
+    let target = Target::from_url("http://a.test/").unwrap();
+    let opts = options();
+    let site = Site { target: &target, opts: &opts, strict_hosts: false };
+    let read = |base: &[u8]| read_request(&json!({"headers": {"X-A": "1"}}), base, None, &site);
+    let form = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(b"_method=DELETE").unwrap();
+    let gz = request(&format!("{form}Content-Encoding: gzip\r\n"), &gz.finish().unwrap());
+    // It can be read, so it is sent once DELETE is opted in to.
+    let built = read(&gz).unwrap().request;
+    assert_eq!(needs_opt_in(&built, &[]).as_deref(), Some("DELETE"));
+    assert_eq!(needs_opt_in(&built, &["DELETE".into()]), None);
+    let chunked = b"POST / HTTP/1.1\r\nHost: a.test\r\nTransfer-Encoding: chunked\r\n\r\n\
+                    4\r\n_met\r\na\r\nhod=DELETE\r\n0\r\n\r\n";
+    assert_eq!(needs_opt_in(chunked, &[]).as_deref(), Some("DELETE"));
+    let utf16: Vec<u8> = "_method=DELETE".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for base in [
+        request(form, &utf16),
+        request("Content-Type: text/plain; charset=utf-16\r\n", b"a"),
+        request(&format!("{form}Content-Encoding: compress\r\n"), b"abc"),
+        request(&format!("{form}Content-Encoding: gzip\r\n"), b"not gzip"),
+    ] {
+        let e = read(&base).unwrap_err();
+        assert!(e.contains("encoding that can't be checked"), "{e}");
+    }
+    let undecodable = request("Content-Encoding: compress\r\n", b"abc");
+    assert_eq!(needs_opt_in(&undecodable, &["PUT".into()]).as_deref(), Some("ALL"));
+    assert_eq!(needs_opt_in(&undecodable, &["all".into()]), None);
+    // Ordinary ones pass: an uploaded file, and an encoding that keeps ASCII.
+    let upload = b"--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\
+                   Content-Type: application/octet-stream\r\n\r\n\x00\xff<meta charset=utf-16>\r\n--b--\r\n";
+    read(&request("Content-Type: multipart/form-data; boundary=b\r\n", upload)).unwrap();
+    read(&request("Content-Type: text/html; charset=Shift_JIS\r\n", b"\x83\x65")).unwrap();
+}
+
+/// The opt-in every check's request passes first reads a multipart mutation; with what a
+/// script's needs besides, nothing is left out of how to send it again.
+#[test]
+fn every_opt_in_of_a_request_is_named() {
+    let operations = "--b\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n\
+                      {\"query\":\"mutation { deleteAll }\"}\r\n--b--\r\n";
+    let post = |content_type: &str, body: &str| {
+        format!(
+            "POST /graphql HTTP/1.1\r\nHost: a.test\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let multipart = post("multipart/form-data; boundary=b", operations);
+    assert_eq!(missing_opt_in(multipart.as_bytes(), DEFAULT_METHODS, &[]).as_deref(), Some("MUTATION"));
+    assert_eq!(opt_ins(multipart.as_bytes()), ["MUTATION"]);
+    let form = "application/x-www-form-urlencoded";
+    assert_eq!(opt_ins(post(form, "_method=DELETE").as_bytes()), ["DELETE"]);
+    let put = post(form, "_method=DELETE&query=mutation+%7B+x+%7D").replacen("POST", "PUT", 1);
+    assert_eq!(opt_ins(put.as_bytes()), ["PUT", "MUTATION", "DELETE"]);
+    assert_eq!(opt_ins(post(form, "a=1").as_bytes()), [""; 0]);
+}
+
+/// Of two forwarding headers, setting one takes the other out: a foreign host the base request
+/// had beside its own becomes the one that counts.
+#[test]
+fn a_foreign_host_beside_the_sites_own_cant_be_left_alone() {
+    let base = "GET / HTTP/1.1\r\nHost: a.test\r\nX-Forwarded-Host: evil.test\r\nX-Forwarded-Host: a.test\r\n\r\n";
+    let strict = |v: Value| read_at(base, None, &v, true).map(drop);
+    assert!(strict(json!({"headers": {"X-Forwarded-Host": "evil.test"}})).unwrap_err().contains("--host-header-test"));
+    strict(json!({"headers": {"X-A": "1"}})).unwrap();
+    strict(json!({"headers": {"X-Forwarded-Host": "a.test"}})).unwrap();
+}
+
+#[test]
+fn what_was_tested_ignores_the_query_and_nothing_else() {
+    let key = |url: &str| tested_key("a", "GET", url, "query:q");
+    assert_eq!(key("http://a.test/x;t=1?q=1"), key("http://a.test/x;t=1"));
+    assert_eq!(key("http://a.test/x;t=1?q=1").len(), 16);
+    assert_ne!(key("http://a.test/x;t=1"), key("http://a.test/x;t=2"));
+    assert_ne!(key("http://a.test/x;t=1"), key("http://a.test/x"));
+    assert_ne!(key("http://a.test/x"), tested_key("b", "GET", "http://a.test/x", "query:q"));
 }

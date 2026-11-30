@@ -577,9 +577,10 @@ fn what_a_finding_keeps_is_cut_and_still_says_where_it_is_from() {
     let (port, _, _) = serve();
     let env = Env::new("cut");
     let url = format!("http://127.0.0.1:{port}/echo?q=1");
+    // Cut by bytes when it is stored, so four for each of these.
     let long = "function scan(unit) {
         if (!unit.round) return { requests: [{ payload: 'p'.repeat(5000) }] };
-        return { findings: { name: 'Long', info: 'i'.repeat(8000), param: unit.point.name } };
+        return { findings: { name: 'Long', info: '\u{1f525}'.repeat(2000), param: unit.point.name } };
     }";
     let file = env.add("long", "param", long);
     env.scan(&url, "long", &[]);

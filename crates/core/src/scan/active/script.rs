@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::{points, ActiveRule, BoxFuture, Cx, InsertionPoint, PointKind, PointOptions, Response, RuleScope};
-use crate::apiimport::api::{DEFAULT_METHODS, MUTATION};
+use crate::apiimport::api::{missing_opt_in, DEFAULT_METHODS, MUTATION};
 use crate::apiimport::graphql;
 use crate::auth::MARK;
 use crate::error::Error;
@@ -40,7 +40,6 @@ use crate::http::request::find;
 use crate::http::{RawRequest, RequestHead, SendOptions, Target};
 use crate::rules::{is_token, only_keys, script_body, script_headers};
 use crate::sandbox::{shown, shown_cut};
-use crate::scan::findings_db::fingerprint;
 use crate::scan::message::url_decode;
 use crate::scan::passive::{body_view, script_alert, ScriptCheck};
 use crate::scan::redact::Redactor;
@@ -70,6 +69,8 @@ const MAX_FINDINGS: usize = 10;
 const MAX_BODY: usize = 192 << 10;
 /// The most of an answer's headers it is handed.
 const MAX_HEADERS_VIEW: usize = 32 << 10;
+/// The bytes of other info a stored finding keeps.
+const MAX_STORED_INFO: usize = 4000;
 /// The most of an insertion point's label a finding keeps as its param, as of any param.
 const MAX_PARAM: usize = 200;
 /// The body and request target a script may give, the headers it may set, and its `state`.
@@ -119,8 +120,13 @@ impl ActiveScript {
 /// What a covered script is said to have tested: the method and URL (without its query) of a
 /// request it had sent, and the insertion point it was sent for. A finding of its that is gone
 /// was filed with these same ones. A hash, as there may be thousands.
+///
+/// Not a finding's own identity, which leaves out path parameters too: `/a;tenant=1` is tested
+/// apart from `/a;tenant=2`.
 pub fn tested_key(name: &str, method: &str, url: &str, param: &str) -> String {
-    fingerprint(&format!("{PREFIX}{name}"), method, url, param).chars().take(16).collect()
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let key = json!([name, method, url, param]).to_string();
+    crate::fetch::sha256_hex(key.as_bytes()).chars().take(16).collect()
 }
 
 /// The active script check that raised a finding with this alert ref
@@ -656,7 +662,10 @@ impl ScriptRule {
         for (resp, def, f, attack) in read {
             let by = format!("Active script check {} (sha256 {})", self.name, self.sha256);
             // Cut so that a finding, whose other info is cut when it is stored, keeps the last line.
-            let said: String = f.info.chars().take(3700).collect();
+            let mut said = f.info.clone();
+            while said.len() + by.len() + 2 > MAX_STORED_INFO {
+                said.pop();
+            }
             let info = if said.trim().is_empty() { by } else { format!("{said}\n\n{by}") };
             if self.trial.is_some() {
                 self.tally().log.findings.push(json!({
@@ -886,12 +895,9 @@ fn read_request(v: &Value, base: &[u8], point: Option<&InsertionPoint>, site: &S
         request = RawRequest::from_bytes(request).set_header(name, value).into_bytes();
     }
     check_built(&request, base, given.is_none(), site)?;
-    let retyped = set.iter().map(|(name, _)| name).chain(&remove).any(|name| read_as(name) == "content-type");
-    if body.is_some() || retyped {
-        let head = RawRequest::from_bytes(request.clone()).head().map_err(|_| "its request can't be read")?;
-        if unreadable(&request, &head) {
-            return Err("its request's body is in an encoding that can't be checked: use UTF-8 text".into());
-        }
+    let head = RawRequest::from_bytes(request.clone()).head().map_err(|_| "its request can't be read")?;
+    if unreadable(&request, &head) {
+        return Err("its request's body is in an encoding that can't be checked: use UTF-8 text".into());
     }
     Ok(Built { request, attack: payload.to_string() })
 }
@@ -1041,30 +1047,45 @@ fn check_built(request: &[u8], base: &[u8], reframed: bool, site: &Site) -> Resu
     Ok(())
 }
 
+/// Keeps in `out` each of `parts` (a name and its whole text) that holds an auth placeholder,
+/// with which of the parts of its name it is and how many there are: one application takes the
+/// first of them and another the last, so neither may change.
+fn hold(out: &mut Vec<(String, String)>, kind: &str, parts: &[(String, String)]) {
+    for (i, (name, text)) in parts.iter().enumerate() {
+        if text.contains(MARK) || name.contains(MARK) {
+            let named = |parts: &[(String, String)]| parts.iter().filter(|(n, _)| n == name).count();
+            out.push((format!("{kind} {name} {}/{}", named(&parts[..i]), named(parts)), text.clone()));
+        }
+    }
+}
+
+/// `text` as `name=value` parts, each with its name as a server reads it and its whole text.
+fn pairs(text: &str, separator: char) -> Vec<(String, String)> {
+    text.split(separator)
+        .map(|pair| {
+            let pair = pair.trim();
+            (url_decode(pair.split('=').next().unwrap_or_default()), pair.to_string())
+        })
+        .collect()
+}
+
 /// What holds the auth placeholders in a request, each with the whole of what it is in: a
 /// query parameter, a cookie, a header or a field of the body (the path, or the body itself,
 /// where it isn't in one). A placeholder is filled in wherever it stands, so a password
 /// recorded in one field mustn't turn up in another, which the page may show.
 fn held(request: &[u8], head: &RequestHead) -> Vec<(String, String)> {
-    let marked = |text: &str| text.contains(MARK);
     let mut out: Vec<(String, String)> = Vec::new();
-    let mut hold = |place: &str, text: &str| {
-        if marked(text) || marked(place) {
-            out.push((place.to_string(), text.to_string()));
-        }
-    };
     let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
-    hold("method", &head.method);
-    hold("version", &head.version);
-    hold("path", path);
-    query.split('&').for_each(|pair| hold("query", pair));
-    for (name, value) in &head.headers {
-        if name.trim().eq_ignore_ascii_case("cookie") {
-            value.split(';').for_each(|item| hold("cookie", item.trim()));
-        } else {
-            hold(&format!("header {}", name.trim().to_ascii_lowercase()), value);
-        }
-    }
+    let line = [("method", head.method.as_str()), ("version", &head.version), ("path", path)];
+    hold(&mut out, "line", &line.map(|(name, text)| (name.to_string(), text.to_string())));
+    hold(&mut out, "query", &pairs(query, '&'));
+    let is_cookie = |name: &str| name.trim().eq_ignore_ascii_case("cookie");
+    let (cookies, headers): (Vec<_>, Vec<_>) = head.headers.iter().partition(|(name, _)| is_cookie(name));
+    let cookies: Vec<(String, String)> = cookies.iter().flat_map(|(_, value)| pairs(value, ';')).collect();
+    hold(&mut out, "cookie", &cookies);
+    let headers: Vec<(String, String)> =
+        headers.iter().map(|(name, value)| (name.trim().to_ascii_lowercase(), value.clone())).collect();
+    hold(&mut out, "header", &headers);
     let raw = RawRequest::from_bytes(request.to_vec());
     let body = String::from_utf8_lossy(raw.body()).into_owned();
     let count = body.matches(MARK).count();
@@ -1076,16 +1097,16 @@ fn held(request: &[u8], head: &RequestHead) -> Vec<(String, String)> {
     });
     if form {
         // As written: a percent-encoded one isn't filled in.
-        body.split('&').for_each(|pair| hold("body", pair));
+        hold(&mut out, "body", &pairs(&body, '&'));
         return out;
     }
     let opts = PointOptions { query: false, ..Default::default() };
-    let fields: Vec<InsertionPoint> =
-        points::points(request, &opts).into_iter().filter(|f| f.value.contains(MARK)).collect();
-    if fields.iter().map(|f| f.value.matches(MARK).count()).sum::<usize>() == count {
-        fields.iter().for_each(|f| hold(&format!("body {}", f.label()), &f.value));
+    let fields: Vec<(String, String)> =
+        points::points(request, &opts).into_iter().map(|f| (f.label(), f.value)).collect();
+    if fields.iter().map(|(_, value)| value.matches(MARK).count()).sum::<usize>() == count {
+        hold(&mut out, "body", &fields);
     } else {
-        hold("body", &body);
+        hold(&mut out, "body", &[(String::new(), body)]);
     }
     out
 }
@@ -1096,7 +1117,7 @@ fn moves_placeholder(request: &[u8], now: &RequestHead, base: &[u8], was: &Reque
     let mut had = held(base, was);
     let has = held(request, now);
     let path = |head: &RequestHead| head.target.split('?').next().unwrap_or_default().to_string();
-    let elsewhere = path(now) != path(was) && has.iter().any(|(place, _)| place.starts_with("body"));
+    let elsewhere = path(now) != path(was) && has.iter().any(|(place, _)| place.starts_with("body "));
     elsewhere
         || has.iter().any(|one| match had.iter().position(|h| h == one) {
             Some(i) => {
@@ -1116,11 +1137,14 @@ const FORWARDED: &[&str] =
 /// headers and the base request doesn't. Through MCP, without `--host-header-test`, such a
 /// request isn't sent, as rule 100010 isn't run.
 fn forwards_to(now: &RequestHead, was: &RequestHead, target: &Target, opts: &SendOptions) -> Option<String> {
-    let same = |name: &str, value: &str| was.headers.iter().any(|(n, v)| read_as(n) == read_as(name) && v == value);
+    // As a whole: of two, taking one out can leave a foreign one as what the application reads.
+    let values = |head: &RequestHead, name: &str| -> Vec<String> {
+        head.headers.iter().filter(|(n, _)| read_as(n) == name).map(|(_, v)| v.clone()).collect()
+    };
     let mut named: Vec<String> = Vec::new();
     for (name, value) in &now.headers {
         let read = read_as(name);
-        if !FORWARDED.contains(&read.as_str()) || same(name, value) {
+        if !FORWARDED.contains(&read.as_str()) || values(now, &read) == values(was, &read) {
             continue;
         }
         for part in value.split([',', ';']) {
@@ -1140,11 +1164,24 @@ fn forwards_to(now: &RequestHead, was: &RequestHead, target: &Target, opts: &Sen
         .find(|host| crate::http::client::unlisted_host(opts.guard.as_deref(), host).is_some())
 }
 
-/// Whether a body of the script's might be read by the server as something other than the
-/// ASCII-based text the checks here read: in another encoding, a method or a mutation in it
-/// would pass unseen.
-fn unreadable(request: &[u8], head: &RequestHead) -> bool {
+/// The request with its body as the server reads it: unchunked and uncompressed. None when it
+/// can't be decoded.
+fn decoded(request: &[u8]) -> Option<Vec<u8>> {
     let raw = RawRequest::from_bytes(request.to_vec());
+    let body = crate::capture::decode_body_fully(&raw.head().ok()?.headers, raw.body())?;
+    let mut plain = raw;
+    for name in ["Transfer-Encoding", "Content-Encoding"] {
+        plain = plain.remove_header(name);
+    }
+    Some([plain.split().0, &body].concat())
+}
+
+/// Whether a request's body, the script's or the base request's own, might be read by the
+/// server as something other than the ASCII-based text the checks here read: in another
+/// encoding, a method or a mutation in it would pass unseen.
+fn unreadable(request: &[u8], head: &RequestHead) -> bool {
+    let Some(request) = decoded(request) else { return true };
+    let raw = RawRequest::from_bytes(request);
     let body = raw.body();
     if body.is_empty() {
         return false;
@@ -1158,9 +1195,30 @@ fn unreadable(request: &[u8], head: &RequestHead) -> bool {
     let multipart = types.iter().any(|t| t.contains("multipart"));
     let mut text = types.join("\n");
     if multipart {
-        text.push_str(&String::from_utf8_lossy(body).to_ascii_lowercase());
+        // The parts' own types, not the text of an uploaded page.
+        let body = String::from_utf8_lossy(body).to_ascii_lowercase();
+        body.lines().filter(|line| line.starts_with("content-type")).for_each(|line| text.push_str(line));
     }
-    let known = ["utf-8", "utf8", "us-ascii", "ascii", "iso-8859-", "windows-125", "latin1"];
+    // Those that keep ASCII as it is, so a name or a word written in it reads the same.
+    let known = [
+        "utf-8",
+        "utf8",
+        "us-ascii",
+        "ascii",
+        "iso-8859-",
+        "windows-125",
+        "windows-874",
+        "latin1",
+        "shift_jis",
+        "shift-jis",
+        "gbk",
+        "gb2312",
+        "gb18030",
+        "big5",
+        "euc-jp",
+        "euc-kr",
+        "koi8-",
+    ];
     let charset = text.split("charset").skip(1).any(|rest| {
         let name = rest.trim_start_matches([' ', '\t', '=', '"', '\'', '*']);
         !known.iter().any(|k| name.starts_with(k))
@@ -1197,6 +1255,19 @@ fn retyped(request: &[u8], content_type: &str) -> Vec<u8> {
 const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
 
+/// Everything a script's request needs opting in to with `--include-methods`: its method, one it
+/// asks the application to act on, and MUTATION. To say how to send it again.
+pub fn opt_ins(request: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Some(one) = missing_opt_in(request, DEFAULT_METHODS, &out)
+        .or_else(|| needs_opt_in(request, &out))
+        .filter(|m| !out.contains(m))
+    {
+        out.push(one);
+    }
+    out
+}
+
 /// What a script's request needs opting in to with `--include-methods` besides its own method:
 /// one it asks the application to act on in its place (a method-override header, or a
 /// `_method` parameter in its query or body), or MUTATION, for a GraphQL mutation. The body
@@ -1205,6 +1276,10 @@ const JSON: &str = "application/json";
 pub(super) fn needs_opt_in(request: &[u8], included: &[String]) -> Option<String> {
     let given = |m: &str| included.iter().any(|i| i.eq_ignore_ascii_case(m) || i.eq_ignore_ascii_case("ALL"));
     let free = |m: &str| given(m) || DEFAULT_METHODS.iter().any(|d| d.eq_ignore_ascii_case(m));
+    // Read as the server does. What can't be is refused as it is built ([`unreadable`]); a rule
+    // that made it so since needs everything opted in to.
+    let Some(plain) = decoded(request) else { return (!given("ALL")).then(|| "ALL".to_string()) };
+    let request = plain.as_slice();
     let raw = RawRequest::from_bytes(request.to_vec());
     let head = raw.head().ok()?;
     let body = String::from_utf8_lossy(raw.body()).into_owned();

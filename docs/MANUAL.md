@@ -2048,9 +2048,10 @@ function scan(unit) {
   `Trailer`, `Expect`, `Keep-Alive`, `HTTP2-Settings` or a `Proxy-` header (nor their `_`
   spellings), give an absolute URL, `//host` or `CONNECT`, put a line break in a header, or
   move or add an auth placeholder (`«auth:…»`): each stays in the field, cookie or header the
-  base request has it in, and one in the body goes to no other path (give a body of your own
-  to send the request elsewhere). A body it gives, or gives a Content-Type, has to be in an
-  ASCII-based encoding such as UTF-8 that the checks below can read. Each request is checked as built, whatever it
+  base request has it in (and its place among those of one name), and one in the body goes to no other path (give a body of your own
+  to send the request elsewhere). A body, its own or the base request's, has to be one the
+  checks below can read, once unchunked and decompressed: in an encoding that keeps ASCII as
+  it is, such as UTF-8. Each request is checked as built, whatever it
   was built from (a payload at a header's insertion point too): its Host and framing must be
   the base request's, it must be one request that servers read alike, and it may name no host
   the base request doesn't. All of a round's requests are checked before any is sent, and a
@@ -2086,7 +2087,7 @@ function scan(unit) {
   nothing failed, refused or unanswered is `covered`. `findings compare --scan` and a scan's
   observations take a finding of its as gone only then, never in a scan that was stopped,
   timed out or failed, and only when the script was tested there again: it had a request
-  answered with the finding's method and URL (without the query), for the finding's insertion
+  answered with the finding's method and URL (all of it but the query), for the finding's insertion
   point (its `param`). So a scan of other pages, or of fewer kinds of input, says nothing of
   it, and neither does one of a finding whose `param` the script made up, or that a later
   round finds at a URL it then doesn't ask for. Coverage goes by the script's name: a file
