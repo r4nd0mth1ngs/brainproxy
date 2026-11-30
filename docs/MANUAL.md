@@ -2090,7 +2090,10 @@ function scan(unit) {
   point (its `param`). So a scan of other pages, or of fewer kinds of input, says nothing of
   it, and neither does one of a finding whose `param` the script made up, or that a later
   round finds at a URL it then doesn't ask for. Coverage goes by the script's name: a file
-  added again under it stands for the one before. A job keeps what its scripts tested for this
+  added again under it stands for the one before. Opening a project with this version makes
+  it schema v24, whether or not it has scripts, and earlier versions then refuse to open it:
+  they would list a script's findings as fixed after any full scan. Keep a copy of the
+  project if you may go back to one. A job keeps what its scripts tested for this
   (hashed, and not shown by `job status`). A script's finding is retested by scanning again
   (`findings retest` says how).
 - **Trying one.** `scan script test FILE --history ID --active PER` builds and checks the
