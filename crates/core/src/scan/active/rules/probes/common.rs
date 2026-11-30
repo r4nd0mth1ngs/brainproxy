@@ -678,6 +678,7 @@ pub(super) async fn scan_page(
         exclude_rules: vec![],
         no_rules: false,
         checks: vec![],
+        scripts: Default::default(),
         max_duration: None,
         auth: None,
         oob: None,

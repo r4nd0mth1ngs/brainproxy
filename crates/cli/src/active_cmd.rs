@@ -9,10 +9,12 @@ use brainproxy_core::apiimport::api::{self, DEFAULT_METHODS};
 use brainproxy_core::apiimport::{self, graphql, RunConfig};
 use brainproxy_core::auth::AuthSession;
 use brainproxy_core::checks;
+use brainproxy_core::hooks::ScriptRef;
 use brainproxy_core::http::{parse_response_head, Client, RawRequest, SendOptions, Target};
 use brainproxy_core::rules::{Engine, EngineRules};
 use brainproxy_core::scan::active::policy::{self, Policy};
-use brainproxy_core::scan::active::{self, points, ActiveConfig, PointOptions, ScanTarget};
+use brainproxy_core::scan::active::script::{self, ScriptSettings, Scripts, Trial};
+use brainproxy_core::scan::active::{self, points, ActiveConfig, PointOptions, RuleScope, ScanTarget};
 use brainproxy_core::scan::compare::ScanScope;
 use brainproxy_core::scan::findings_db::FindingFilter;
 use brainproxy_core::sent::Rows;
@@ -94,7 +96,7 @@ pub struct ActiveArgs {
     /// By default only GET, HEAD, OPTIONS and POST are replayed, and POST can change data or
     /// trigger side effects such as email. GraphQL mutations are MUTATION, whatever their
     /// method. A request named by --history-id needs its method here too, and so does a
-    /// --checks template's request (one with another method isn't sent).
+    /// --checks template's or a script check's request (one with another method isn't sent).
     #[arg(long, value_delimiter = ',', value_name = "METHODS")]
     include_methods: Vec<String>,
     /// History entry to attack. Repeatable.
@@ -124,7 +126,8 @@ pub struct ActiveArgs {
     /// Skip these rule ids (comma-separated); with --policy, as well as those it turns off.
     #[arg(long, value_delimiter = ',')]
     exclude_rules: Vec<u32>,
-    /// Run only the declarative checks from --checks, not the ported ZAP rules.
+    /// Run only the declarative checks from --checks and the script checks from --scripts, not
+    /// the ported ZAP rules.
     #[arg(long)]
     no_rules: bool,
     /// Declarative checks to run as well: `nuclei` (templates from `checks update`), `local`
@@ -133,6 +136,13 @@ pub struct ActiveArgs {
     /// Every request a check sends is recorded in history (source scan), finding or not.
     #[arg(long, value_delimiter = ',', value_name = "SELECTOR")]
     checks: Vec<String>,
+    /// Active script checks to run as well (`scan script add --active`): their names
+    /// (comma-separated), `all` for every one that is switched on, or `none` (not --policy's
+    /// either). They send requests a script describes, built, checked and sent as the rules'
+    /// are. The result's `scripts` says what each did, or why it was skipped. Refused through
+    /// MCP, where a policy's don't run either.
+    #[arg(long, value_delimiter = ',', value_name = "NAMES")]
+    scripts: Vec<String>,
     /// Only checks with any of these tags (comma-separated), e.g. cve,exposure.
     #[arg(long, value_delimiter = ',')]
     check_tags: Vec<String>,
@@ -450,8 +460,9 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
     if args.crawl && args.urls.is_empty() {
         return Err(Error::InvalidInput("--crawl needs at least one URL to start from".into()));
     }
-    if args.no_rules && args.checks.is_empty() {
-        return Err(Error::InvalidInput("--no-rules needs --checks".into()));
+    let script_names = script_names(project, &args, policy.as_ref().map(|(_, p)| p))?;
+    if args.no_rules && args.checks.is_empty() && script_names.is_empty() {
+        return Err(Error::InvalidInput("--no-rules needs --checks or --scripts".into()));
     }
     let oob = if args.no_oob { None } else { crate::oob_cmd::running(&Store::open(project)?)?.map(|s| s.endpoint) };
     let (prune, prune_hint) = prune(project, &args)?;
@@ -548,7 +559,13 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
     } else {
         Some(select_targets(project, &Selection::from_args(&args), &send, &point_opts, auth.as_deref())?)
     };
-    let policy_shown = applied.shown.clone();
+    let policy_shown = applied.shown.clone().map(|mut shown| {
+        shown["scripts"] = json!(applied.scripts);
+        if let Some(flags) = shown["flags_over_policy"].as_array_mut().filter(|_| !args.scripts.is_empty()) {
+            flags.push(json!("--scripts"));
+        }
+        shown
+    });
     let cfg = ActiveConfig {
         strength: applied.strength,
         tuning: applied.tuning,
@@ -560,6 +577,8 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
         exclude_rules: applied.exclude_rules,
         no_rules: args.no_rules,
         checks: brainproxy_core::checks::into_rules(checks, check_timeout),
+        // Loaded here, after --background has started the process that runs the scan.
+        scripts: Scripts::load(&Store::open(project)?.setting(script::SETTINGS_KEY)?, &script_names),
         max_duration,
         auth: auth.clone(),
         oob,
@@ -796,6 +815,7 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
         for r in result["skipped"].as_array().into_iter().flatten() {
             lines.push(format!("  rule {} skipped: {}", r["rule"], r["reason"].as_str().unwrap_or("")));
         }
+        lines.extend(result["scripts"].as_array().into_iter().flatten().flat_map(script_lines));
         if let Some(n) = result["pruned"].as_u64() {
             lines.push(format!("  {n} attack requests that back no finding deleted from history"));
         }
@@ -814,6 +834,168 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
         lines.join("\n")
     });
     Ok(())
+}
+
+/// The active script checks this scan is to run: --scripts' (an unknown name is an error, as
+/// an unknown rule id is), else the policy's. What keeps one from running is said in the
+/// result. An agent's scan names none, and the policy's are skipped in it.
+fn script_names(project: &Path, args: &ActiveArgs, policy: Option<&Policy>) -> Result<Vec<String>, Error> {
+    let names = match &args.scripts[..] {
+        [] => return Ok(policy.map(|p| p.scripts.clone()).unwrap_or_default()),
+        [none] if none == "none" => return Ok(Vec::new()),
+        names => names,
+    };
+    crate::mcp::check_script("--scripts")?;
+    let known: ScriptSettings = Store::open(project)?.setting(script::SETTINGS_KEY)?;
+    if let [all] = names {
+        if all == "all" {
+            return Ok(known.scripts.iter().filter(|s| s.enabled).map(|s| s.check.name.clone()).collect());
+        }
+    }
+    match names.iter().find(|n| !known.scripts.iter().any(|s| &&s.check.name == n)) {
+        Some(unknown) => Err(Error::NotFound(format!("active script check {unknown}"))),
+        None => Ok(names.to_vec()),
+    }
+}
+
+/// `scan script test --active`: a script tried as an active check on one history row. The
+/// requests it sends (with `send`) go out as a scan's do; none of its findings is filed.
+pub(crate) struct ScriptTrial {
+    pub file: std::path::PathBuf,
+    pub history: i64,
+    pub per: RuleScope,
+    pub send: bool,
+    pub auth: Option<String>,
+    pub include_methods: Vec<String>,
+}
+
+impl ScriptTrial {
+    pub fn run(self, project: &Path, out: &Out) -> Result<(), Error> {
+        let ScriptTrial { file, history, per, send: sends, auth, include_methods } = self;
+        let include_methods: Vec<String> = include_methods.iter().map(|m| m.trim().to_ascii_uppercase()).collect();
+        let script = ScriptRef::pin(&file, None)?;
+        let sha256 = script.sha256.clone();
+        let send = SendOptions { guard: Some(crate::project_guard(project)?), ..Default::default() };
+        // The row is read as `scan active --history-id` reads it: in scope, with its method
+        // opted in, and answered by the target.
+        let selection = Selection {
+            urls: vec![],
+            history_ids: vec![history],
+            where_sql: None,
+            max_targets: 1,
+            include_methods: include_methods.clone(),
+            preapproved: false,
+        };
+        let points = PointOptions::default();
+        let auth = crate::auth_cmd::maybe_session(project, auth.as_deref(), &send)?;
+        let (targets, ..) = select_targets(project, &selection, &send, &points, auth.as_deref())?;
+        let [target] = &targets[..] else {
+            return Err(Error::InvalidInput(format!(
+                "history {history} can't be attacked: it is out of scope, or has no response"
+            )));
+        };
+        let to = target.target.origin();
+        let trial = if sends { Trial::Send } else { Trial::Preview };
+        let scripts = Scripts::trial("test", &script, per, trial)
+            .map_err(|e| Error::InvalidInput(format!("script {}: {e}", script.name())))?;
+        if sends && !out.json() {
+            eprintln!("sending this script's requests to {to}");
+        }
+        let cfg = ActiveConfig {
+            strength: active::Strength::Medium,
+            tuning: Default::default(),
+            concurrency: 1,
+            rate: None,
+            send,
+            points,
+            rules: None,
+            exclude_rules: vec![],
+            no_rules: true,
+            checks: vec![],
+            scripts,
+            max_duration: Some(Duration::from_secs(120)),
+            auth: auth.clone(),
+            oob: None,
+            oob_wait: Duration::ZERO,
+            check_methods: include_methods,
+            prune: false,
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let summary = rt.block_on(active::run(project, targets, cfg, Default::default()));
+        if let Some(a) = auth.as_ref().filter(|_| sends) {
+            a.save()?;
+        }
+        let summary = summary?;
+        let run = summary.scripts.into_iter().next().ok_or_else(|| Error::Protocol("the script didn't run".into()))?;
+        let log = run.trial.clone().unwrap_or_default();
+        let mut data = json!(run);
+        // A test covers nothing, and isn't a scan's script of some name.
+        if let Some(o) = data.as_object_mut() {
+            for key in ["name", "covered", "findings", "requests"] {
+                o.remove(key);
+            }
+        }
+        data["history"] = json!(history);
+        data["sha256"] = json!(sha256);
+        data["target"] = json!(to);
+        data["sent"] = json!(sends);
+        data["timed_out"] = json!(summary.timed_out);
+        data["requests"] = json!(log.requests);
+        data["findings"] = json!(log.findings);
+        out.ok(data.clone(), || {
+            let mut lines = vec![match (sends, data["units"].as_u64()) {
+                (_, Some(0)) => "nothing to run on: the request has no insertion point".to_string(),
+                (true, _) => format!("sent {} request(s) to {to}", run.requests),
+                (false, _) => "nothing was sent; the first round's requests (--send sends them):".to_string(),
+            }];
+            for r in &log.requests {
+                let outcome = match (r["status"].as_u64(), r["error"].as_str()) {
+                    (Some(status), _) => format!(" -> {status} (history {})", r["history_id"]),
+                    (None, Some(error)) => format!(" -> {error}"),
+                    (None, None) => String::new(),
+                };
+                lines.push(format!(
+                    "  {} {}{outcome}",
+                    r["method"].as_str().unwrap_or(""),
+                    r["target"].as_str().unwrap_or("")
+                ));
+            }
+            for f in &log.findings {
+                lines.push(format!(
+                    "{} [{}] {} {}",
+                    f["alert_ref"].as_str().unwrap_or(""),
+                    f["risk"].as_str().unwrap_or(""),
+                    f["name"].as_str().unwrap_or(""),
+                    f["evidence"].as_str().unwrap_or("")
+                ));
+            }
+            lines.extend(run.problems.iter().map(|p| format!("error: {}", p.error)));
+            if sends && log.findings.is_empty() {
+                lines.push("no findings".into());
+            }
+            // What was sent and found is the script's and the target's text: none of it moves
+            // the cursor.
+            lines.iter().map(|l| crate::output::escape_controls(l).into_owned()).collect::<Vec<_>>().join("\n")
+        });
+        Ok(())
+    }
+}
+
+/// What a script check did in a scan, for a person to read.
+fn script_lines(run: &serde_json::Value) -> Vec<String> {
+    let name = run["name"].as_str().unwrap_or("");
+    let status = run["status"].as_str().unwrap_or("");
+    if status == "skipped" {
+        return vec![format!("  script {name} skipped: {}", run["reason"].as_str().unwrap_or(""))];
+    }
+    let mut lines = vec![format!(
+        "  script {name} {status}: {} of {} units, {} requests, {} findings",
+        run["units_done"], run["units"], run["requests"], run["findings"]
+    )];
+    for p in run["problems"].as_array().into_iter().flatten() {
+        lines.push(format!("    {} ({} time(s))", p["error"].as_str().unwrap_or(""), p["count"]));
+    }
+    lines
 }
 
 /// Whether this scan prunes its attack rows: --prune or --no-prune, else the project's

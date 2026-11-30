@@ -67,6 +67,15 @@
     if (typeof value !== "object" || isArray(value)) throw new TypeError("its " + key + " is " + kindOf(value) + ": return an object");
     return key === "request" ? { request: value } : { response: value };
   };
+  // What an active check's script wants next: nothing (it is done), or any of { requests } to
+  // send, { findings } in the answers it was given and { state } to have back in the next call.
+  // Each part is read, and refused if wrong, by brainproxy.
+  const step = (out) => {
+    if (out === undefined || out === null) return {};
+    if (typeof out === "object" && typeof out.then === "function") throw new TypeError("it returned a promise: return the value itself");
+    if (typeof out !== "object" || isArray(out)) throw new TypeError("it returned " + kindOf(out) + ": return nothing, or { requests, findings, state }");
+    return out;
+  };
   return function (fn, kind) {
     let cx = freeze({});
     return {
@@ -82,6 +91,8 @@
             return stringify(bytes(fn(item.text, freeze({ ...cx, ...item }))));
           case "request":
             return stringify(verdict(fn(item, cx)));
+          case "scan":
+            return stringify(step(fn(item)));
           case "payloads":
             return stringify(payloadSet(fn(freeze({ ...cx, ...item }))));
           default:

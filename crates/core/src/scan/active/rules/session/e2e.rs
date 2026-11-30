@@ -282,6 +282,7 @@ async fn scan(port: u16, t: ScanTarget, rules: &[u32], login: Option<&str>) -> S
         exclude_rules: vec![],
         no_rules: false,
         checks: vec![],
+        scripts: Default::default(),
         max_duration: None,
         auth,
         oob: None,

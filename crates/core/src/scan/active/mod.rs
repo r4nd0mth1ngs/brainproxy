@@ -6,7 +6,8 @@
 //! guard. Every request a rule or declarative check (`--checks`) sends is recorded in
 //! history (source "scan"), finding or not: its row is written just before it goes out and
 //! completed when it is answered or fails (see `crate::sent::Rows`). A check's request
-//! whose method isn't opted in (`ActiveConfig::check_methods`) is not sent.
+//! whose method isn't opted in (`ActiveConfig::check_methods`) is not sent. Nor is an active
+//! script check's ([`script`]), which says what to send and leaves the sending to the scanner.
 //!
 //! Out-of-band checks register their payloads (`Cx::oob_payload`/`oob_register`);
 //! after the last unit, `run` waits up to `ActiveConfig::oob_wait` while
@@ -16,6 +17,7 @@ pub mod canary;
 pub mod points;
 pub mod policy;
 pub mod rules;
+pub mod script;
 pub mod source_sink;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -56,7 +58,7 @@ pub enum Strength {
 }
 
 /// What one invocation of a rule covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleScope {
     /// Once per insertion point of each target request (ZAP AbstractAppParamPlugin).
@@ -307,6 +309,9 @@ struct Shared {
     check_skipped_methods: AtomicU64,
     /// Match-and-replace rules that list scans, as they were when the scan started.
     match_rules: Option<EngineRules>,
+    /// The project's auth profiles' secrets as the scan started, to mask in what an active
+    /// script says; empty without one.
+    secrets: Vec<String>,
 }
 
 /// One response shared by identical requests; an error is kept as its message.
@@ -320,8 +325,12 @@ pub struct Cx {
     /// The rule's strength and threshold in this scan.
     strength: Strength,
     threshold: Threshold,
-    /// Which session rules apply: a ported rule's (scan) or a declarative check's (checks).
+    /// Which session rules apply: a ported rule's (scan) or a check's, declarative or a
+    /// script (checks).
     tool: Tool,
+    /// An active script check's: a method its requests name in a header or parameter needs
+    /// opting in to as their own does.
+    script: bool,
     /// The rows of this unit's requests that failed, by the request as the rule gave it: an
     /// out-of-band attack without a response is registered with its row (`oob_register`).
     failed: Mutex<HashMap<Vec<u8>, i64>>,
@@ -565,8 +574,8 @@ impl Cx {
 
     /// Sends `request` with the client, recorded just before it goes out and completed when
     /// it is answered or fails (a request that times out, or a scan that stops, leaves it
-    /// saying so). A declarative check's request whose method isn't opted in is refused,
-    /// unsent. `given` is the request as the rule gave it (before match-and-replace rules and
+    /// saying so). A check's request whose method isn't opted in is refused, unsent, and an
+    /// active script's when it names such a method for the application to act on. `given` is the request as the rule gave it (before match-and-replace rules and
     /// the session were applied), and `ruled` what the match-and-replace rules made of it.
     async fn client_send(
         &self,
@@ -587,7 +596,9 @@ impl Cx {
         // As for the targets the ported rules attack. Out of scope, the client refuses it
         // before anything is sent.
         use crate::apiimport::api::{missing_opt_in, DEFAULT_METHODS};
-        let opt_in = missing_opt_in(req.as_bytes(), DEFAULT_METHODS, &self.shared.check_methods);
+        let opt_in = missing_opt_in(req.as_bytes(), DEFAULT_METHODS, &self.shared.check_methods).or_else(|| {
+            self.script.then(|| script::overridden_method(req.as_bytes(), &self.shared.check_methods)).flatten()
+        });
         if let Some(opt_in) = opt_in.filter(|_| self.tool == Tool::Checks && !out_of_scope) {
             self.shared.check_skipped_methods.fetch_add(1, Ordering::Relaxed);
             return Err(Error::InvalidInput(format!(
@@ -992,6 +1003,8 @@ pub struct ActiveConfig {
     pub no_rules: bool,
     /// Declarative checks to run as well (see `crate::checks::into_rules`).
     pub checks: Vec<&'static dyn ActiveRule>,
+    /// Active script checks to run as well.
+    pub scripts: script::Scripts,
     pub max_duration: Option<Duration>,
     /// Logged-in session applied to every request (an attacked cookie keeps its payload).
     pub auth: Option<Arc<AuthSession>>,
@@ -999,7 +1012,7 @@ pub struct ActiveConfig {
     pub oob: Option<Endpoint>,
     /// How long to wait for out-of-band interactions after the last unit.
     pub oob_wait: Duration,
-    /// Methods a declarative check may send besides GET, HEAD, OPTIONS and POST (upper
+    /// Methods a check (declarative or a script) may send besides GET, HEAD, OPTIONS and POST (upper
     /// case; MUTATION for a GraphQL mutation, ALL for anything): `--include-methods`.
     pub check_methods: Vec<String>,
     /// When the scan ends (also stopped with `job stop`, or timed out), delete the attack rows it wrote that
@@ -1076,6 +1089,10 @@ pub struct ActiveSummary {
     /// that didn't ask for it isn't listed: it wasn't selected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedRule>,
+    /// What each active script check the scan named did, or why it didn't run; only one that
+    /// is `covered` lets a finding of its count as gone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<script::ScriptRun>,
     /// What there is to say about HTTP/3 asked for (`--http3`): why it wasn't used for an
     /// origin (its requests went over TCP), or an Alt-Svc endpoint the scope refused.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1167,10 +1184,15 @@ pub async fn run(
     let started = Instant::now();
     let mut rules = if cfg.no_rules { vec![] } else { select_rules(cfg.rules.as_deref(), &cfg.exclude_rules) };
     rules.extend(cfg.checks.iter().copied());
-    // Session rules tell the ported rules (scan) from declarative checks (checks), and a policy
-    // tunes ported rules only. A check is told by identity: every check's id is 0, as is
-    // Directory Browsing's.
-    let checks = cfg.checks.clone();
+    rules.extend(cfg.scripts.rules().iter().map(|&s| s as &'static dyn ActiveRule));
+    let _release = script::Release(cfg.scripts.rules().to_vec());
+    // Session rules tell the ported rules (scan) from the checks, declarative and scripts
+    // (checks), and a policy tunes ported rules only. A check is told by identity: every
+    // check's id is 0, as is Directory Browsing's.
+    let mut checks = cfg.checks.clone();
+    checks.extend(cfg.scripts.rules().iter().map(|&s| s as &'static dyn ActiveRule));
+    let scripts = cfg.scripts.rules().to_vec();
+    let script_of = move |r: &'static dyn ActiveRule| scripts.iter().copied().find(|&s| std::ptr::addr_eq(s, r));
     let is_check = move |r: &'static dyn ActiveRule| checks.iter().any(|c| std::ptr::addr_eq(*c, r));
     // A rule whose test is a foreign Host runs only where foreign Hosts aren't refused: through
     // MCP, a scan says the test is meant with --host-header-test. It is left out, not refused,
@@ -1205,7 +1227,7 @@ pub async fn run(
         skipped.push(SkippedRule { rule: r.id(), reason: reason.into() });
         false
     });
-    if rules.is_empty() && skipped.is_empty() {
+    if rules.is_empty() && skipped.is_empty() && cfg.scripts.is_empty() {
         return Err(Error::InvalidInput("no active rules or checks selected".into()));
     }
 
@@ -1215,6 +1237,11 @@ pub async fn run(
     let (tx, rx) = mpsc::channel::<Report>();
     let mut store = Store::open(project)?;
     let match_rules = EngineRules::load(&store, Engine::Scan)?;
+    let secrets = if cfg.scripts.rules().is_empty() {
+        Vec::new()
+    } else {
+        store.auth_list()?.iter().flat_map(|(profile, state)| profile.secret_values(state)).collect()
+    };
     // It also keeps the ids of the rows it wrote, the ones pruning may delete, and of the
     // findings this scan filed.
     let writer = std::thread::spawn(move || -> Result<(usize, Store, Vec<i64>, BTreeSet<i64>)> {
@@ -1289,6 +1316,7 @@ pub async fn run(
         check_methods: cfg.check_methods.clone(),
         check_skipped_methods: AtomicU64::new(0),
         match_rules,
+        secrets,
     });
 
     // Build units of work.
@@ -1343,13 +1371,16 @@ pub async fn run(
     let mut left: HashMap<u32, usize> = HashMap::new();
     for u in &units {
         *left.entry(u.1.id()).or_default() += 1;
+        if let Some(script) = script_of(u.1) {
+            script.add_unit();
+        }
     }
     let left: Arc<HashMap<u32, tokio::sync::watch::Sender<usize>>> =
         Arc::new(left.into_iter().map(|(id, n)| (id, tokio::sync::watch::Sender::new(n))).collect());
     let mut tasks = Vec::with_capacity(units.len());
     for (base, rule, point) in units {
         let (shared, sem, done, ctl, left) = (shared.clone(), sem.clone(), done.clone(), ctl.clone(), left.clone());
-        let check = is_check(rule);
+        let (check, script) = (is_check(rule), script_of(rule).is_some());
         let tool = if check { Tool::Checks } else { Tool::Scan };
         tasks.push(tokio::spawn(async move {
             // Counts the unit as finished even when the rule panics.
@@ -1365,7 +1396,8 @@ pub async fn run(
             } else {
                 (shared.tuning.strength(rule.id(), shared.strength), shared.tuning.threshold(rule.id()))
             };
-            let cx = Cx { base, point, shared: shared.clone(), strength, threshold, tool, failed: Mutex::default() };
+            let failed = Mutex::default();
+            let cx = Cx { base, point, shared: shared.clone(), strength, threshold, tool, script, failed };
             if !cx.stopped() {
                 rule.scan(&cx).await;
             }
@@ -1457,6 +1489,7 @@ pub async fn run(
         http3_notes,
         refused_hosts,
         skipped,
+        scripts: cfg.scripts.results(),
         oob,
         pruned,
         prune_error,
@@ -1533,6 +1566,7 @@ mod tests {
             exclude_rules: vec![],
             no_rules: true,
             checks: vec![&BOOM],
+            scripts: Default::default(),
             max_duration: None,
             auth: None,
             oob: None,
@@ -1646,6 +1680,7 @@ mod tests {
             exclude_rules: vec![],
             no_rules: true,
             checks: vec![&RULE],
+            scripts: Default::default(),
             max_duration: None,
             auth: None,
             oob: None,

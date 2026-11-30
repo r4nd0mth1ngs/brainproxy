@@ -678,7 +678,7 @@ impl CompiledRule {
 }
 
 /// Characters of a header name (RFC 9110 token).
-fn is_token(s: &str) -> bool {
+pub(crate) fn is_token(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
@@ -1527,7 +1527,11 @@ fn shown(s: &str, max: usize) -> String {
 }
 
 /// The keys of `o` that aren't `known`: a misspelt key would otherwise be ignored in silence.
-fn only_keys(o: &serde_json::Map<String, Value>, what: &str, known: &[&str]) -> std::result::Result<(), String> {
+pub(crate) fn only_keys(
+    o: &serde_json::Map<String, Value>,
+    what: &str,
+    known: &[&str],
+) -> std::result::Result<(), String> {
     match o.keys().find(|k| !known.contains(&k.as_str())) {
         Some(k) => Err(format!("its {what} has no {:?}; it has {}", shown(k, 40), known.join(", "))),
         None => Ok(()),
@@ -1536,7 +1540,7 @@ fn only_keys(o: &serde_json::Map<String, Value>, what: &str, known: &[&str]) -> 
 
 /// Header lines a script gave, as `[[name, value], ...]` or `{ name: value }`: names are
 /// tokens, values hold no line break or NUL.
-fn script_headers(v: &Value, what: &str) -> std::result::Result<Vec<(String, String)>, String> {
+pub(crate) fn script_headers(v: &Value, what: &str) -> std::result::Result<Vec<(String, String)>, String> {
     let pairs: Vec<(&str, &Value)> = match v {
         Value::Array(list) => list
             .iter()
@@ -1571,7 +1575,10 @@ fn script_headers(v: &Value, what: &str) -> std::result::Result<Vec<(String, Str
 }
 
 /// A body a script gave: `body` as text or `bodyBase64`; None when it gave neither.
-fn script_body(o: &serde_json::Map<String, Value>, what: &str) -> std::result::Result<Option<Vec<u8>>, String> {
+pub(crate) fn script_body(
+    o: &serde_json::Map<String, Value>,
+    what: &str,
+) -> std::result::Result<Option<Vec<u8>>, String> {
     match (o.get("body").filter(|v| !v.is_null()), o.get("bodyBase64").filter(|v| !v.is_null())) {
         (Some(_), Some(_)) => Err(format!("its {what} has body and bodyBase64: give one")),
         (Some(Value::String(text)), None) => Ok(Some(text.as_bytes().to_vec())),

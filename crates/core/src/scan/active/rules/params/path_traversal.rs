@@ -767,6 +767,7 @@ mod e2e {
             exclude_rules: vec![],
             no_rules: false,
             checks: vec![],
+            scripts: Default::default(),
             max_duration: Some(Duration::from_secs(120)),
             auth: None,
             oob: None,

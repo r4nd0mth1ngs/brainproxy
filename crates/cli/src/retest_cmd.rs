@@ -269,9 +269,12 @@ fn evidence_header(response: &[u8], evidence: &str) -> Option<String> {
 /// report it gone.
 fn rescan_hint(id: i64, f: &Value) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    let mut what = match f["alert_ref"].as_str().unwrap_or_default().strip_prefix("check:") {
-        Some(check) => format!("--checks SOURCE --check-ids={}", quote(check)),
-        None => format!("--rules={}", f["rule_id"].as_i64().unwrap_or(0)),
+    let alert_ref = f["alert_ref"].as_str().unwrap_or_default();
+    let script = brainproxy_core::scan::active::script::name_in(alert_ref);
+    let mut what = match (alert_ref.strip_prefix("check:"), script) {
+        (Some(check), _) => format!("--checks SOURCE --check-ids={}", quote(check)),
+        (None, Some(name)) => format!("--no-rules --scripts={}", quote(name)),
+        (None, None) => format!("--rules={}", f["rule_id"].as_i64().unwrap_or(0)),
     };
     // Found on a name: a scan that leaves names alone can't find it again.
     if f["param"].as_str().is_some_and(|p| p.starts_with("name:")) {

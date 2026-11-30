@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::scan::active::Threshold;
+use crate::scan::active::{script, Threshold};
 use crate::scan::findings_db::{fingerprint, MANUAL_SOURCE, REMOVED};
 use crate::scan::{Confidence, Risk};
 use crate::store::Store;
@@ -193,7 +193,8 @@ pub fn compare_scan_with_set(store: &Store, scope: &ScanScope, baseline: Vec<Ite
 /// picked by a filter, so no whole site). `rules`: the ported rules it ran (None = all of them,
 /// less `exclude_rules`). `check_ids`: the declarative checks known to have run: those named by
 /// id. Without ids, which checks ran depends on their severity and tags, which findings don't
-/// record, so no check finding is taken as covered. `end` is None while the scan runs.
+/// record, so no check finding is taken as covered. `scripts`: the active script checks its
+/// result says it covered (they finished everything, and nothing failed). `end` is None while the scan runs.
 /// `new_after`, before `start`, widens "new" to a finding the scan found again that was first
 /// seen after then: by a scan that failed in between, say, whose findings no gate looked at.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -207,6 +208,8 @@ pub struct ScanScope {
     pub exclude_rules: Vec<i64>,
     pub ported_rules: bool,
     pub check_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<String>,
     pub crawled: bool,
     /// The threshold the ported rules raised findings at (a scan policy's, or `--threshold`):
     /// a finding of lower confidence wouldn't have been raised, so it isn't covered.
@@ -256,6 +259,11 @@ impl ScanScope {
         // looked for. Checks have the scan's threshold only.
         let confidence = Confidence::parse(f.confidence).unwrap_or(Confidence::Low);
         site && match f.source {
+            // Its rule id is 0, as a check's and Directory Browsing's are: told by its ref first.
+            "active" if script::name_in(f.alert_ref).is_some() => {
+                script::name_in(f.alert_ref).is_some_and(|name| self.scripts.iter().any(|s| s == name))
+                    && self.threshold.passes(confidence)
+            }
             "active" => match f.alert_ref.strip_prefix("check:") {
                 Some(id) => self.check_ids.iter().any(|c| c == id) && self.threshold.passes(confidence),
                 None => {
@@ -277,7 +285,12 @@ impl ScanScope {
         let rule_id = match f.rule_id {
             Some(id) => id,
             None if self.rules.is_none() && self.exclude_rules.is_empty() => 0,
-            None if f.source == "active" && !f.alert_ref.starts_with("check:") => return false,
+            None if f.source == "active"
+                && !f.alert_ref.starts_with("check:")
+                && script::name_in(&f.alert_ref).is_none() =>
+            {
+                return false
+            }
             None => 0,
         };
         self.covers(&Sighting {
@@ -774,6 +787,17 @@ mod tests {
         assert!(!s.covers_item(&f("40018", "http://a.test:8080/", "high", "open")));
         assert!(!s.covers_item(&f("10020", "http://a.test/", "high", "open")));
         assert!(!s.covers_item(&f("check:cve-1", "http://a.test/", "high", "open")));
+        // Nor is a script check's finding, whose rule id is 0 as Directory Browsing's is, unless
+        // the scan says it covered that script.
+        let mut script = f("active-script:mine:x", "http://a.test/", "high", "open");
+        for rule_id in [None, Some(0)] {
+            script.rule_id = rule_id;
+            assert!(!s.covers_item(&script), "{rule_id:?}");
+            assert!(!ScanScope { scripts: vec!["mine2".into()], ..s.clone() }.covers_item(&script));
+            assert!(ScanScope { scripts: vec!["mine".into()], ..s.clone() }.covers_item(&script));
+            let high = ScanScope { scripts: vec!["mine".into()], threshold: Threshold::High, ..s.clone() };
+            assert_eq!(high.covers_item(&script), script.confidence == "high");
+        }
         assert!(!s
             .covers_item(&Item { source: MANUAL_SOURCE.into(), ..f("manual:idor", "http://a.test/", "high", "open") }));
         // An older report without rule ids: covered only by a scan of every rule.

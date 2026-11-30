@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use brainproxy_core::scan::active::policy::Policy;
+use brainproxy_core::scan::active::script::{self, ScriptSettings};
 use brainproxy_core::scan::active::{self, Strength, Threshold};
 use brainproxy_core::store::Store;
 use brainproxy_core::Error;
@@ -27,11 +28,12 @@ pub enum PolicyCmd {
         high-confidence ones. A finding below it isn't raised (the scan counts it in below_threshold); the \
         attacks sent are the same. A rule's own --rule-strength or --rule-threshold wins over the policy's. \
         JSON: {\"enabled\": true, \"strength\": \"medium\", \"threshold\": \"low\", \"rules\": {\"40018\": \
-        {\"enabled\": true, \"strength\": \"high\", \"threshold\": \"medium\"}}}, every field optional.")]
+        {\"enabled\": true, \"strength\": \"high\", \"threshold\": \"medium\"}}, \"scripts\": [\"name\"]}, every \
+        field optional.")]
     Save {
         name: String,
         #[command(flatten)]
-        flags: PolicyFlags,
+        flags: Box<PolicyFlags>,
     },
     /// Remove a saved policy; a person does this, not through MCP.
     Remove { name: String },
@@ -72,6 +74,11 @@ pub struct PolicyFlags {
     /// A rule's own threshold, ID=THRESHOLD (e.g. 40012=high). Repeatable or comma-separated.
     #[arg(long, value_delimiter = ',', value_name = "ID=THRESHOLD")]
     rule_threshold: Vec<String>,
+    /// The active script checks the policy runs (comma-separated names, or `none`), in place of
+    /// those it had; they send requests, and run only while switched on. Through MCP a policy
+    /// with script checks isn't saved, and one a person saved is used without them.
+    #[arg(long, value_delimiter = ',', value_name = "NAMES")]
+    scripts: Vec<String>,
     /// Drop these rules' own settings, so they take the policy's (applied before the flags above).
     #[arg(long, value_delimiter = ',', value_name = "IDS")]
     reset: Vec<u32>,
@@ -127,6 +134,11 @@ fn pairs<T: ValueEnum>(flag: &str, given: &[String]) -> Result<Vec<(u32, T)>, Er
 }
 
 impl PolicyFlags {
+    /// Whether these flags say which script checks run, rather than keep a saved policy's.
+    fn sets_scripts(&self) -> bool {
+        !self.scripts.is_empty() || self.json.is_some()
+    }
+
     /// The policy these flags make, from `base`.
     fn apply(&self, mut p: Policy) -> Result<Policy, Error> {
         for id in &self.reset {
@@ -157,6 +169,11 @@ impl PolicyFlags {
         for &id in &self.disable {
             p.rules.entry(id).or_default().enabled = Some(false);
         }
+        match &self.scripts[..] {
+            [] => {}
+            [none] if none == "none" => p.scripts = Vec::new(),
+            names => p.scripts = names.to_vec(),
+        }
         for (id, s) in pairs::<StrengthArg>("--rule-strength", &self.rule_strength)? {
             p.rules.entry(id).or_default().strength = Some(s.get());
         }
@@ -182,7 +199,7 @@ fn read_json(given: &str) -> Result<Policy, Error> {
     let unknown = |v: &Value, known: &[&str]| -> Option<String> {
         v.as_object()?.keys().find(|k| !known.contains(&k.as_str())).cloned()
     };
-    let mut bad = unknown(&v, &["enabled", "strength", "threshold", "inject_names", "rules"]);
+    let mut bad = unknown(&v, &["enabled", "strength", "threshold", "inject_names", "rules", "scripts"]);
     for r in v["rules"].as_object().into_iter().flat_map(|m| m.values()) {
         bad = bad.or_else(|| unknown(r, &["enabled", "strength", "threshold"]));
     }
@@ -201,6 +218,7 @@ fn summary(name: &str, p: &Policy) -> Value {
         "threshold": p.threshold,
         "inject_names": p.inject_names,
         "rules": p.rules,
+        "scripts": p.scripts,
         "rules_enabled": p.enabled_rules().len(),
         "rules_disabled": p.disabled().len(),
     })
@@ -222,7 +240,7 @@ fn rule_table(p: &Policy) -> Vec<Value> {
 
 fn text_line(v: &Value) -> String {
     format!(
-        "{}  {} rules on, {} off; strength {}, threshold {}{}",
+        "{}  {} rules on, {} off; strength {}, threshold {}{}{}",
         v["name"].as_str().unwrap_or(""),
         v["rules_enabled"],
         v["rules_disabled"],
@@ -231,6 +249,10 @@ fn text_line(v: &Value) -> String {
         match v["rules"].as_object().map(|m| m.len()).unwrap_or(0) {
             0 => String::new(),
             n => format!("; {n} rule(s) with their own settings"),
+        },
+        match v["scripts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>() {
+            names if names.is_empty() => String::new(),
+            names => format!("; script checks {}", names.join(", ")),
         }
     )
 }
@@ -282,6 +304,17 @@ pub fn policy(project: &Path, cmd: PolicyCmd, out: &Out) -> Result<(), Error> {
                 (None, None) => Policy::default(),
             };
             let p = flags.apply(base)?;
+            // A person would run what an agent put there, so it can't be put there.
+            if !p.scripts.is_empty() {
+                crate::mcp::check_script("a policy with script checks (--scripts none leaves them out)")?;
+                // Those it had stay though one was removed since: a scan says it is skipped.
+                if flags.sets_scripts() {
+                    let known: ScriptSettings = store.setting(script::SETTINGS_KEY)?;
+                    if let Some(gone) = p.scripts.iter().find(|n| !known.scripts.iter().any(|s| &&s.check.name == n)) {
+                        return Err(Error::NotFound(format!("active script check {gone}")));
+                    }
+                }
+            }
             // A saved policy may be a person's: an agent adds new ones only.
             let replace = !crate::mcp::in_tool_call();
             let name = store.scan_policy_save(&name, &p, replace).map_err(|e| match e {
@@ -320,6 +353,8 @@ pub struct Applied {
     pub shown: Option<Value>,
     /// The policy's `inject_names`.
     pub inject_names: Option<bool>,
+    /// The active script checks the policy runs, unless --scripts says otherwise.
+    pub scripts: Vec<String>,
 }
 
 /// Explicit flags win over the policy: --strength and --threshold apply to every rule (their
@@ -346,6 +381,7 @@ pub fn apply(
             exclude_rules: exclude_rules.to_vec(),
             shown: None,
             inject_names: None,
+            scripts: Vec::new(),
         };
     };
     let mut tuning = p.tuning();
@@ -398,7 +434,15 @@ pub fn apply(
     // The ported rules that run, once dependencies are resolved: what a comparison covers.
     shown["rules"] = json!(active::selected_rule_ids(sel.as_deref(), &exclude));
     shown["exclude_rules"] = json!(exclude);
-    Applied { strength, tuning, rules: sel, exclude_rules: exclude, shown: Some(shown), inject_names: p.inject_names }
+    Applied {
+        strength,
+        tuning,
+        rules: sel,
+        exclude_rules: exclude,
+        shown: Some(shown),
+        inject_names: p.inject_names,
+        scripts: p.scripts.clone(),
+    }
 }
 
 #[cfg(test)]

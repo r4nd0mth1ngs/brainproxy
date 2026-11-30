@@ -1,5 +1,5 @@
 //! Hook scripts: JavaScript a person names to compute what brainproxy otherwise takes as
-//! text. Three places call one:
+//! text. These call one:
 //!
 //! - a match-and-replace rule whose replacement is a script (`rules add --script`): its
 //!   `replace(match, ctx)` gives what to write in place of each match ([`crate::rules`]);
@@ -9,6 +9,9 @@
 //!   payloads ([`crate::fuzz`]);
 //! - a passive check (`scan script add`): its `check(exchange)` gives findings for a recorded
 //!   exchange ([`crate::scan::passive`]);
+//! - an active check (`scan script add --active`): its `scan(unit)` says what to send and reads
+//!   the answers. It sends nothing itself: the scanner builds, checks and sends what it
+//!   describes ([`crate::scan::active::script`]);
 //! - a request rule (`rules add --location request --script`): its `request(req, ctx)` sees a
 //!   request about to be sent and says to send it, send it rewritten, block it, or answer it
 //!   itself so nothing is sent ([`crate::rules`]).
@@ -73,6 +76,8 @@ pub enum HookKind {
     Request,
     /// `payloads(ctx)`: a fuzz payload set.
     Payloads,
+    /// `scan(unit)`: an active check, which says what to send and reads the answers.
+    Scan,
 }
 
 impl HookKind {
@@ -84,6 +89,7 @@ impl HookKind {
             HookKind::Check => "check",
             HookKind::Request => "request",
             HookKind::Payloads => "payloads",
+            HookKind::Scan => "scan",
         }
     }
 }
@@ -452,6 +458,13 @@ impl Hook {
         list.iter().map(ScriptFinding::read).collect::<std::result::Result<_, _>>().map_err(Failure::Script)
     }
 
+    /// Calls `scan` on one unit of an active check: what it returned (an object, empty when it
+    /// is done), for [`crate::scan::active::script`] to read.
+    pub(crate) fn scan(&self, unit: &Value) -> std::result::Result<Value, Failure> {
+        let result = self.0.call(&json!({}), std::slice::from_ref(unit))?.pop();
+        result.unwrap_or_else(|| Err("it gave no result".into())).map_err(Failure::Script)
+    }
+
     /// Calls `request` on one request (`req`, as a script reads it) with `cx` (the engine and
     /// host): what it returned, in the shape `hook.js` gives it (`{keep}`, `{request}`,
     /// `{block}` or `{response}`), for [`crate::rules`] to read.
@@ -488,7 +501,7 @@ fn bytes_back(v: &Value) -> std::result::Result<Option<Vec<u8>>, String> {
     Err("its result couldn't be read".into())
 }
 
-/// A finding as a passive check script gives it.
+/// A finding as a check script gives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScriptFinding {
     /// What tells this script's alert types apart: the script's `id`, or one made of the name.
@@ -510,7 +523,7 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 impl ScriptFinding {
-    fn read(v: &Value) -> std::result::Result<ScriptFinding, String> {
+    pub(crate) fn read(v: &Value) -> std::result::Result<ScriptFinding, String> {
         let known = ["id", "name", "risk", "confidence", "param", "evidence", "info", "description", "solution", "cwe"];
         if let Some(key) = v.as_object().and_then(|o| o.keys().find(|k| !known.contains(&k.as_str()))) {
             return Err(format!("a finding has no {:?}; it has {}", cut(key, 40), known.join(", ")));

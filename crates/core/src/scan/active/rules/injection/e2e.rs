@@ -681,6 +681,7 @@ async fn scan_points(
         exclude_rules: vec![],
         no_rules: false,
         checks: vec![],
+        scripts: Default::default(),
         max_duration: None,
         auth: None,
         oob: None,

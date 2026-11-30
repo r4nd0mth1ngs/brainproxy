@@ -2573,9 +2573,11 @@ pub fn repro(store: &Store, id: i64, redact: bool, mask: &[String]) -> Result<Va
     // An active check starts from a GET of the URL; another method or a body needs the scan
     // to start from the original request, which the pack's (attack) exchange isn't.
     let plain_get = i.method.eq_ignore_ascii_case("GET") && i.request.as_ref().is_none_or(|r| r.body.length == 0);
-    let what = match g.alert_ref.strip_prefix("check:") {
-        Some(c) => format!("--checks SOURCE --check-ids={}", sh_quote(c)),
-        None => format!("--rules={}", g.rule_id),
+    let script = crate::scan::active::script::name_in(&g.alert_ref);
+    let what = match (g.alert_ref.strip_prefix("check:"), script) {
+        (Some(c), _) => format!("--checks SOURCE --check-ids={}", sh_quote(c)),
+        (None, Some(name)) => format!("--no-rules --scripts={}", sh_quote(name)),
+        (None, None) => format!("--rules={}", g.rule_id),
     };
     let check = match i.source.as_str() {
         "passive" => format!("brainproxy findings retest {id}"),

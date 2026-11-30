@@ -131,6 +131,7 @@ fn run_with(
         exclude_rules: vec![],
         no_rules: true,
         checks: checks::into_rules(loaded.checks, Duration::from_secs(10)),
+        scripts: Default::default(),
         max_duration: None,
         auth: None,
         oob: None,
