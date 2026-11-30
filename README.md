@@ -36,7 +36,8 @@ Only use it against systems you are authorized to test.
   a passive check that returns findings, or an active check that says what to send and judges
   the answers while the scanner sends every request through the scope guard. It runs in a
   sandbox with no file or network access, under a time and memory limit, and only when you
-  name it: an agent through MCP can't.
+  name it: an agent through MCP can't add one. (Its scans may run the active checks you
+  have switched on.)
 - **Reports people can read.** Findings › Report… builds a report for its reader, with a
   live preview: technical, an executive summary with posture and trends, a developer
   handoff with a curl line per finding, or a retest letter of what changed since a day.

@@ -152,7 +152,8 @@ These use IDs from 100000, so they never clash with ZAP's.
 Besides these rules, a scan can run checks a person wrote in JavaScript (`scan script add
 --active`, `scan active --scripts`): a script describes requests and judges the answers, and
 the scanner builds, checks and sends every request as it does a rule's, through the same scope
-guard. They run only in a scan or policy that names them, never in an agent's. See
+guard. They run only in a scan or policy that names them. A person adds them and switches
+them on; an agent's scan may then run them too. See
 [MANUAL.md](MANUAL.md#scripts).
 
 ## Opt-in rules
