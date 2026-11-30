@@ -559,11 +559,12 @@ Edit a raw request and send it as often as you like, in separate tabs.
   `?q=x'%20OR%201=1--`.
 - **Environment:** replaces `{{name}}` in the request and target with a variable's value (see
   [Environments](#environments-environment)). The note beside it says what will be replaced, which
-  names the environment doesn't have (sent as typed) and which secrets can't be used;
+  names the environment doesn't have (the request won't be sent) and which secrets can't be used;
   **Manage…** changes the environments. With **None**, everything is sent as typed. Each
   tab keeps its own, and a race or a group sent in order uses the active tab's. A tab that sends as typed
-  (Options) uses none. Auto URL-encode leaves the names the environment has as they are and
-  encodes any other braces as before. *Copy as cURL* and the proof-of-concept pages
+  (Options) uses none. Auto URL-encode leaves names in double braces as they are and
+  encodes any other braces as before (and what `{{{{name}}}}` stands for). Tabs sent together go
+  to one target, so with a variable in any tab's target, all must have the same one. *Copy as cURL* and the proof-of-concept pages
   have the names, never their values, and *Compare with baseline* doesn't run with any in the request.
 - **Create finding…:** write up an issue this request shows, linked to its last send (see
   *New finding…* under **Findings**).
@@ -1681,11 +1682,13 @@ rules it started with. `rules test` uses the one in use, or its own `--environme
   `--replace` text; nothing else of a rule, and not what its script returns. A variable can hold any of them, or part of one.
 - A name is up to 64 letters, digits, `_`, `-` and `.`, starting with a letter or `_`, in two braces with
   no spaces. `{{7*7}}`, `{{ name }}` and anything else in braces is left as it is.
-- **A name the environment doesn't have is left as it is** too, so payloads such as `{{config}}`
-  still go out. `send` and `fuzz run` list them in `environment.undefined` (and in text mode warn), `rules list` in
-  `undefined_variables`, and the app before sending.
-- **To send `{{name}}` itself** when the environment has `name`, write `{{{{name}}}}`.
-  For a name it doesn't have, that is left as it is as well. (Or choose no environment.)
+- **With a name the environment doesn't have, nothing is sent.** `send` and `fuzz run` fail before
+  anything goes out (and before any login or history row), and say which names; one request in a group
+  stops them all. A misspelt name would otherwise go out as it is, in place of a token, say. A rule with one is left
+  out, and `rules list` says why (`skipped`). The app says so before you send.
+- **To send `{{name}}` itself**, such as the payload `{{config}}`, write `{{{{name}}}}`, whether or
+  not the environment has that name. (Or choose no environment.) In a rule, that is `{{name}}` only
+  with an environment in use.
 - It is done once. What a value holds is never looked at again, so a value of `{{name}}` is sent as
   that. A value goes in as it is, not encoded for where it goes: with `--url` it is then read as if it
   had been typed in the URL.
@@ -1693,8 +1696,12 @@ rules it started with. `rules test` uses the one in use, or its own `--environme
 - **Content-Length** is worked out from the request with its values in it, as it always is. One taken
   out with `--remove-header` stays out.
 - **A body that isn't UTF-8 text** (a compressed or binary one, or a multipart body with a
-  binary file in it) is left alone, and `environment.note` says so if it held a name. The
-  request's head is still done.
+  binary file in it) is left alone, whatever names it holds, and `environment.note` says so if it
+  held one. The request's head is still done.
+- **A body sent with Transfer-Encoding** can't have a variable in it: its chunks would no longer be as
+  long as they say. Nothing is sent.
+- An ordinary value can't hold an auth placeholder (`«auth:...»`). All of a project's environments
+  hold at most 4 MiB, and one value 64 KiB.
 - **`--verbatim`** sends bytes exactly as given, so it can't be used with `--environment`.
 - Nothing changes in macros, login templates, signing, imports and checks, whose `{{name}}` are
   their own, nor for WebSocket messages sent with `ws send`.
@@ -1704,15 +1711,18 @@ With no environment chosen, none of this happens, and every byte goes out as it 
 **In the fuzzer** the template is replaced, position by position, before payloads go in. A position's own value
 (`§{{user}}§`) is replaced. A payload never is, nor is a name made of text inside and outside a
 position (`{{§user§}}`). A value that holds the marker is refused, since it would start a position: give
-another `--marker`. The run keeps the template as it was made, so `--background` and
+another `--marker`. A payload can't make a secret's placeholder either: that request fails. The run keeps the template as it was made, so `--background` and
 `fuzz resume` send the same one, even if the environment has changed. Its rules, and the values of its secrets, are
-as they are when it resumes.
+as they are when it resumes. If the environment was renamed or removed, the run still resumes unless
+one of its rules has a variable, or its template a secret.
 
 **Checks see what will be sent.** Values go in before the scope, Host header, line break and
 request line checks, for people and agents alike. A value with a line break can't be used in `-H`, and a rule
 can't write one into a request's line or headers: such a rule is left out, and `rules list` says why
 (`skipped`). An agent's rule is checked for a Host the scope doesn't list on every request, and so
-is a person's rule when an agent changed its environment last, even one saved with `--host-header-test`.
+is a person's rule when a variable in it was last set by an agent (each variable keeps its own
+`origin`), even one saved with `--host-header-test`. A person who changes the environment in use, or
+which one is, is warned (`host_warning`) when an enabled rule would now write such a Host.
 
 #### Secret variables
 
@@ -1728,24 +1738,39 @@ as a profile's password can be. Anyone with the file can read it. A value is nev
   holds a placeholder for an auth profile's secrets: in history, fuzz templates, `--show-request`, `rules test`, reports,
   HAR files, proofs of concept and curl commands. The value goes in as the bytes are sent. A
   request sent again from history (Replay, `send`, a scan, a retest) is filled in with the value there is then, with no
-  environment chosen. After the variable or its environment is renamed or removed, that fails.
-  Access tests remove it along with other credentials, and an error that would quote it doesn't.
+  environment chosen. A placeholder goes by name, as an auth profile's does: after the variable or its
+  environment is renamed or removed, that fails, and if there is a new one with both names, its value goes
+  to its own origins. Access tests take it off headers and query parameters like other
+  credentials, and skip a request with one in its path or body. An error that would quote the value doesn't.
+- **Only brainproxy writes placeholders into browser traffic.** The proxy and the browser crawl refuse
+  a request that comes from the browser with one, as any page could have put it there. A request
+  refused for a placeholder gets no history row, or one whose placeholder reads
+  `«auth::not-filled:...»` and is never filled in.
 - **It goes only where you say.** `--origin` (required, repeatable) lists the only origins it is sent
   to, and `--header` the only header it may be in. Without `--header` it can be anywhere in a request to
-  its origins, where a page might show it back. It never goes in a method, an HTTP version, a header's
+  its origins, where a page might show it back. A shared front end can pass a request on to another site, so
+  its Host, any URL in its request line and any `--sni` must name the target or another of the secret's origins
+  with the same scheme. A request that servers could read differently (a bare line feed, a second request after the body)
+  is refused too. A secret never goes in a method, an HTTP version, a header's
   name, a Host, Content-Length or Transfer-Encoding header, or the host a request is sent to. In a request
   line it goes only after the target's first `/`, and can't hold a space or control character. Nor can it
-  be in a payload position. Anything else is refused before it is sent.
+  be in a folded header line, a chunked body or a payload position. Anything else is refused before it is sent.
 - **In a rule**, the rule applies only to requests to the secret's origins; others go
-  out without it. A rule is left out (`skipped` in `rules list`) when its secret can't be read,
-  isn't for that header, or would go in a response or a WebSocket message.
+  out without it. A rule is left out when its secret can't be read,
+  isn't for that header, or would go in a method, a Host or framing header, a response or a WebSocket message.
+  `skipped` in `rules list` says so, going by the environment variables of the command that
+  lists them, which a running proxy may not have been started with. Where a rule would put a secret
+  can't always be told beforehand (a regex on whole header lines, say): a request it puts one in the wrong place of
+  is refused.
 - **Responses are stored as received**, as for other secrets, so a site that sends the value back
-  puts it in history and output. Reports and HAR files mask it there (from 6 characters
-  up, like other known secrets). `--header` makes that less likely.
+  puts it in history and output (a fuzz run's *Extract* too). Reports and HAR files mask it there (from 6 characters
+  up, like other known secrets), but only values that can be read when they are made. They can't mask an old value, a
+  removed variable's, or one from an environment variable that isn't set then: make them where it is
+  set, or give the value with `--mask`. `--header` makes being sent back less likely.
 - To change where a secret may go and keep its value, give only `--origin` and `--header` (one
   not given again is removed).
 
-Each environment has an `origin`, who changed it last, and changes are logged in `setting_changes` (keys
+Each environment and each variable has an `origin`, who changed it last, and changes are logged in `setting_changes` (keys
 `environments`, and `environment` for the one in use). What an agent can do is in
 [MCP.md](MCP.md#tools).
 
