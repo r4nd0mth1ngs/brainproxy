@@ -239,8 +239,10 @@ Some arguments need a person, so a command run for a tool call (the server sets
   scope that a variable brings in is refused as a typed one is. `send`, `fuzz_run` and
   `rules_test` take `environment` as the environment's name; for `import_api`, `scan_active` and
   `auth_sign_add` it is a Postman environment file. A name the
-  environment doesn't have stops the call before anything is sent (`invalid_input`). Write `{{{{name}}}}` to send
-  `{{name}}` itself. The reply's `environment` says which names were replaced.
+  environment doesn't have stops `send` and `fuzz_run` before anything is sent (`invalid_input`). Write `{{{{name}}}}`
+  to send `{{name}}` itself. Their reply's `environment` has the environment's `name` and the `variables` that were
+  replaced. `rules_test` sends nothing: its `environment` is just the name, and a rule with an undefined name is in
+  `skipped`, or `invalid_input` when the call names that rule or describes it.
 - `auth_sign_add` with `access_key_file` or `session_token_file`: their contents go on requests
   as they are, so they could send any readable file to a target; use the `_env` forms.
 - `auth_oauth_authorize` never opens a browser (as `--no-open`); a person signs in from a terminal.

@@ -1749,8 +1749,8 @@ as a profile's password can be. Anyone with the file can read it. A value is nev
 - **It goes only where you say.** `--origin` (required, repeatable) lists the only origins it is sent
   to, and `--header` the only header it may be in. Without `--header` it can be anywhere in a request to
   its origins, where a page might show it back. A shared front end can pass a request on to another site, so
-  its Host, any URL in its request line and any `--sni` must name the target or another of the secret's origins
-  with the same scheme. A request that servers could read differently (a bare line feed, a second request after the body)
+  its Host, any URL in its request line and any `--sni` must name one of the secret's origins, including the port
+  and scheme where they give them. A request that servers could read differently (a bare line feed, a second request after the body)
   is refused too. A secret never goes in a method, an HTTP version, a header's
   name, a Host, Content-Length or Transfer-Encoding header, or the host a request is sent to. In a request
   line it goes only after the target's first `/`, and can't hold a space or control character. Nor can it
