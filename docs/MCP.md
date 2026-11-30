@@ -242,7 +242,8 @@ Some arguments need a person, so a command run for a tool call (the server sets
   environment doesn't have stops `send` and `fuzz_run` before anything is sent (`invalid_input`). Write `{{{{name}}}}`
   to send `{{name}}` itself. Their reply's `environment` has the environment's `name` and the `variables` that were
   replaced. `rules_test` sends nothing: its `environment` is just the name, and a rule with an undefined name is in
-  `skipped`, or `invalid_input` when the call names that rule or describes it.
+  `skipped`, or `invalid_input` when the call names that rule or describes it. `environment_list` lists an
+  environment whose variables can't be read with a `problem` and none of them; an agent can't remove it.
 - `auth_sign_add` with `access_key_file` or `session_token_file`: their contents go on requests
   as they are, so they could send any readable file to a target; use the `_env` forms.
 - `auth_oauth_authorize` never opens a browser (as `--no-open`); a person signs in from a terminal.
