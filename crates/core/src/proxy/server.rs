@@ -569,7 +569,7 @@ async fn reload(ctx: &Arc<Ctx>) {
             // without them.
             Err(e) => {
                 eprintln!("brainproxy: rules with variables not applied: {e}");
-                rules.retain(|r| !crate::environment::has_names(&r.replace));
+                rules.retain(|r| !crate::rules::uses_environment(r));
                 None
             }
         };

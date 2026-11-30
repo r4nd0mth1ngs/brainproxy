@@ -469,6 +469,11 @@ pub fn with_variables(rule: &Rule, environment: Option<&Environment>) -> Rule {
     rule
 }
 
+/// Whether `rule` writes what an environment would replace: a script makes its own replacement.
+pub fn uses_environment(rule: &Rule) -> bool {
+    rule.replacer.is_text() && crate::environment::has_names(&rule.replace)
+}
+
 /// Why `rule`, a text rule, can't be applied with the variables of `environment`. It is left
 /// out when rules load.
 pub fn variable_problem(rule: &Rule, environment: Option<&Environment>) -> Option<String> {
@@ -1295,8 +1300,7 @@ impl RuleSet {
         }
         // Not asked for when no rule has a variable: a resumed fuzz run whose environment is gone
         // goes on, as its template has its values already.
-        let named = |r: &Rule| r.enabled && r.replacer.is_text() && crate::environment::has_names(&r.replace);
-        let environment = match rules.iter().any(named) {
+        let environment = match rules.iter().any(|r| r.enabled && uses_environment(r)) {
             true => store.rules_environment(environment)?,
             false => None,
         };

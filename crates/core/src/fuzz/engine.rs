@@ -300,7 +300,8 @@ pub async fn run(
                     .map(|(_, ph)| {
                         Error::InvalidInput(format!("{ph}: a payload can't name a secret variable; not sent"))
                     });
-                let rules = rules.as_ref().filter(|_| refused.is_none());
+                let by_payload = refused.is_some();
+                let rules = rules.as_ref().filter(|_| !by_payload);
                 let ruled = match rules.map(|r| r.request(client.options(), &target, request.clone())) {
                     Some(Ok(ruled)) => {
                         request = ruled.bytes.clone();
@@ -374,18 +375,16 @@ pub async fn run(
                         // Refused before it went out (or its row couldn't be written): no row yet.
                         (cfg.store == StoreMode::All && row.is_none())
                             .then(|| {
-                                // One refused for a placeholder isn't kept with it. A template's
-                                // own stays in a request refused for something else.
+                                // One refused for a placeholder isn't kept with it. The template's
+                                // own, and a rule's, stay in a request refused for something else.
                                 let sni = client.sni(&target);
-                                let made =
-                                    crate::environment::placeholders(&request).iter().any(|(_, ph)| !own.contains(ph));
                                 let vault = client.options().guard.as_ref().map(|g| &g.vault);
                                 let refused = || {
                                     vault.is_some_and(|v| {
                                         v.check_environments(&request, &target, sni.as_deref()).is_err()
                                     })
                                 };
-                                if made || refused() {
+                                if by_payload || refused() {
                                     crate::environment::broken(&request)
                                 } else {
                                     request.clone()

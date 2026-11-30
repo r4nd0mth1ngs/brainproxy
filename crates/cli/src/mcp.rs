@@ -1082,7 +1082,7 @@ impl Server {
         let Hints(read_only, ..) = hints(&command);
         if !read_only {
             // A flag's value is after its `=`, and may be JSON of its own.
-            let values = argv.iter().filter_map(|a| a.strip_prefix("--")?.split_once('=')).map(|(_, v)| v.as_bytes());
+            let values = argv.iter().filter_map(|a| a.strip_prefix('-')?.split_once('=')).map(|(_, v)| v.as_bytes());
             let given = argv.iter().map(String::as_bytes).chain(values).chain(stdin.as_deref());
             let held: Vec<&[u8]> =
                 given.filter(|text| !brainproxy_core::environment::given_placeholders(text).is_empty()).collect();

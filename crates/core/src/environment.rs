@@ -784,6 +784,10 @@ pub(crate) struct NamedSite {
 }
 
 impl NamedSite {
+    pub(crate) fn has_host(&self, host: &str) -> bool {
+        self.site.host.eq_ignore_ascii_case(host)
+    }
+
     /// Whether it is `origin`. What it doesn't say is as it is for `sent_to`, the target the
     /// request goes to (but a Host without a port says nothing of the port: it is often left out).
     pub(crate) fn is(&self, origin: &Target, sent_to: &Target) -> bool {
@@ -794,16 +798,23 @@ impl NamedSite {
     }
 }
 
-/// The sites `raw` names in its Host headers and, when it is a URL, its request target. One
-/// that can't be read as a host is left to the check on where the request may be routed.
-pub(crate) fn named_sites(raw: &[u8]) -> Vec<NamedSite> {
+/// The sites `raw` names in its Host headers and, when it is a URL, its request target, and
+/// whether those are all it names: one that can't be read is left to the check on where the
+/// request may be routed.
+pub(crate) fn named_sites(raw: &[u8]) -> (Vec<NamedSite>, bool) {
     let head = String::from_utf8_lossy(crate::http::request::split_head_body_lenient(raw).0).into_owned();
     let mut lines = head.lines();
     let mut out = Vec::new();
-    let line = lines.next().unwrap_or_default();
-    if let Some(url) = line.split(' ').nth(1).filter(|t| !t.starts_with('/') && t.contains("://")) {
-        if let Ok(site) = Target::from_url(url) {
-            out.push(NamedSite { shown: site.origin(), site, port: true, scheme: true });
+    let mut all = true;
+    let target = lines.next().unwrap_or_default().split(' ').nth(1).unwrap_or_default();
+    if !(target.is_empty() || target == "*" || target.starts_with('/')) {
+        // A server may read a `\` as the URL parser does (as `/`), or not.
+        match Target::from_url(target).ok().filter(|_| target.contains("://")) {
+            Some(site) => {
+                all &= !target.contains('\\');
+                out.push(NamedSite { shown: site.origin(), site, port: true, scheme: true });
+            }
+            None => all = false,
         }
     }
     for (name, value) in lines.filter_map(|l| l.split_once(':')) {
@@ -815,12 +826,13 @@ pub(crate) fn named_sites(raw: &[u8]) -> Vec<NamedSite> {
         let (Ok(site), Ok(other)) =
             (Target::from_url(&format!("http://{value}")), Target::from_url(&format!("https://{value}")))
         else {
+            all = false;
             continue;
         };
         let port = site.port == other.port;
         out.push(NamedSite { shown: value.to_string(), site, port, scheme: false });
     }
-    out
+    (out, all)
 }
 
 /// The parts of a request (its line, headers and body) that hold a secret's placeholder.
@@ -855,14 +867,32 @@ pub(crate) fn no_place(line: &[u8], first: bool, at: usize) -> Option<&'static s
 
 impl Store {
     pub fn environments(&self) -> Result<Vec<Environment>> {
-        load(&self.conn)?.into_iter().collect()
+        load(&self.conn)?.into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// Every environment as `environment list` shows it. One that can't be read is there with
+    /// why (its `problem`) and no variables, so it can be seen and removed.
+    pub fn environments_shown(&self) -> Result<Vec<Value>> {
+        let in_use = self.environment_in_use()?;
+        let shown = |((name, _, origin, updated), e): (Row, Result<Environment>)| {
+            let in_use = in_use.as_ref() == Some(&name);
+            match e {
+                Ok(e) => e.shown(in_use),
+                Err(e) => json!({
+                    "name": name,
+                    "in_use": in_use,
+                    "origin": origin,
+                    "updated": updated,
+                    "variables": [],
+                    "problem": unreadable(&e),
+                }),
+            }
+        };
+        Ok(load(&self.conn)?.into_iter().map(shown).collect())
     }
 
     pub fn environment(&self, name: &str) -> Result<Environment> {
-        let sql = "SELECT name, variables, origin, updated FROM environments WHERE name = ?1";
-        let row = self.conn.query_row(sql, [name], read_row).optional()?;
-        let mut e =
-            from_row(row.ok_or_else(|| Error::NotFound(format!("environment {name:?}; see `environment list`")))?)?;
+        let mut e = from_row(find_row(&self.conn, name)?)?;
         limits(&self.conn)?.mark(&mut e.variables);
         Ok(e)
     }
@@ -947,15 +977,18 @@ impl Store {
         })
     }
 
-    /// Removes an environment; one in use is no longer.
+    /// Removes an environment, even one that can't be read; one in use is no longer.
     pub fn environment_remove(&mut self, name: &str) -> Result<()> {
-        self.environment_edit(name, |tx, _| {
-            tx.execute("DELETE FROM environments WHERE name = ?1", [name])?;
-            if in_use(tx)?.as_deref() == Some(name) {
-                set_in_use(tx, None)?;
-            }
-            Ok(())
-        })
+        let tx = self.write_tx()?;
+        let (_, _, origin, _) = find_row(&tx, name)?;
+        may_change(name, origin.as_deref())?;
+        tx.execute("DELETE FROM environments WHERE name = ?1", [name])?;
+        if in_use(&tx)?.as_deref() == Some(name) {
+            set_in_use(&tx, None)?;
+        }
+        changed(&tx)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Adds variable `name`, or gives it what `make` makes of the one there is.
@@ -1022,16 +1055,8 @@ impl Store {
         edit: impl FnOnce(&rusqlite::Transaction<'_>, &mut Vec<Variable>) -> Result<()>,
     ) -> Result<()> {
         let tx = self.write_tx()?;
-        let row = tx
-            .query_row("SELECT name, variables, origin, updated FROM environments WHERE name = ?1", [name], read_row)
-            .optional()?;
-        let was =
-            from_row(row.ok_or_else(|| Error::NotFound(format!("environment {name:?}; see `environment list`")))?)?;
-        crate::provenance::agent_may_change(
-            &format!("environment {name}"),
-            was.origin.as_deref(),
-            "make one of your own (environment create), or ask them",
-        )?;
+        let was = from_row(find_row(&tx, name)?)?;
+        may_change(name, was.origin.as_deref())?;
         let mut variables = was.variables.clone();
         edit(&tx, &mut variables)?;
         if variables != was.variables {
@@ -1100,7 +1125,7 @@ impl Store {
     /// ones it had: so a request sent again from history has its placeholders filled.
     pub(crate) fn environments_fill_vault(&self, vault: &Vault) -> Result<()> {
         let mut secrets = Vec::new();
-        for e in load(&self.conn)? {
+        for (_, e) in load(&self.conn)? {
             // One that can't be read has no secrets to fill in: it mustn't stop every command
             // that sends, whether or not it uses an environment. (Agents' secrets aren't used
             // meanwhile: see [`Limits`].)
@@ -1134,30 +1159,58 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
 }
 
+/// Why an environment can't be read, as a `problem` says it: without the error's kind.
+pub fn unreadable(e: &Error) -> String {
+    match e {
+        Error::InvalidInput(why) => why.clone(),
+        e => e.to_string(),
+    }
+}
+
+fn find_row(conn: &rusqlite::Connection, name: &str) -> Result<Row> {
+    let sql = "SELECT name, variables, origin, updated FROM environments WHERE name = ?1";
+    let row = conn.query_row(sql, [name], read_row).optional()?;
+    row.ok_or_else(|| Error::NotFound(format!("environment {name:?}; see `environment list`")))
+}
+
+/// Refuses an agent a change to an environment a person made or changed (its `origin`).
+fn may_change(name: &str, origin: Option<&str>) -> Result<()> {
+    crate::provenance::agent_may_change(
+        &format!("environment {name}"),
+        origin,
+        "make one of your own (environment create), or ask them",
+    )
+}
+
 fn from_row((name, variables, origin, updated): Row) -> Result<Environment> {
     // Never the JSON error itself: it can quote a value.
-    let variables = serde_json::from_str(&variables)
-        .map_err(|_| Error::InvalidInput(format!("environment {name:?}: its stored variables can't be read")))?;
+    let variables = serde_json::from_str(&variables).map_err(|_| {
+        Error::InvalidInput(format!(
+            "environment {name:?}: its stored variables can't be read (a newer build may be able to)"
+        ))
+    })?;
     Ok(Environment { name, variables, origin, updated })
 }
 
-/// Every environment, or why it can't be read, with the agents' secrets that aren't within a
-/// person's limits marked.
-fn load(conn: &rusqlite::Connection) -> Result<Vec<Result<Environment>>> {
+/// Every environment's row, and the environment or why it can't be read, with the agents'
+/// secrets that aren't within a person's limits marked.
+fn load(conn: &rusqlite::Connection) -> Result<Vec<(Row, Result<Environment>)>> {
     let mut stmt = conn.prepare("SELECT name, variables, origin, updated FROM environments ORDER BY name")?;
     let rows = stmt.query_map([], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut all: Vec<Result<Environment>> = rows.into_iter().map(from_row).collect();
-    let mut limits = Limits { unknown: all.iter().any(Result::is_err), ..Default::default() };
-    all.iter().flatten().for_each(|e| limits.add(&e.variables));
-    all.iter_mut().flatten().for_each(|e| limits.mark(&mut e.variables));
+    let mut all: Vec<_> = rows.into_iter().map(|row| (row.clone(), from_row(row))).collect();
+    let limits = limits_of(&all);
+    all.iter_mut().flat_map(|(_, e)| e).for_each(|e| limits.mark(&mut e.variables));
     Ok(all)
 }
 
+fn limits_of(all: &[(Row, Result<Environment>)]) -> Limits {
+    let mut limits = Limits { unknown: all.iter().any(|(_, e)| e.is_err()), ..Default::default() };
+    all.iter().flat_map(|(_, e)| e).for_each(|e| limits.add(&e.variables));
+    limits
+}
+
 fn limits(conn: &rusqlite::Connection) -> Result<Limits> {
-    let all = load(conn)?;
-    let mut limits = Limits { unknown: all.iter().any(Result::is_err), ..Default::default() };
-    all.iter().flatten().for_each(|e| limits.add(&e.variables));
-    Ok(limits)
+    Ok(limits_of(&load(conn)?))
 }
 
 fn in_use(conn: &rusqlite::Connection) -> Result<Option<String>> {
@@ -1467,6 +1520,8 @@ mod tests {
             (odd, "http://a.test:8080", "/", "a.test:8080"),
             (&["http://[::1]:81"], "http://[::1]:81", "/", "[::1]:81"),
             (&["https://a.test", "https://a.test:8443"], "https://a.test", "/", "a.test:8443"),
+            // Another site by a URL that gives its scheme, whatever the target's is.
+            (&["http://a.test", "https://b.test"], "http://a.test", "https://b.test/x", "a.test"),
         ] {
             check(origins, target, line, host).unwrap_or_else(|e| panic!("{origins:?} {target} {line} {host}: {e}"));
         }
@@ -1477,6 +1532,13 @@ mod tests {
             (a, "https://a.test", "https://a.test:8443/x", "a.test"),
             (odd, "http://a.test:8080", "/", "a.test:80"),
             (&["https://a.test", "http://a.test:8443"], "https://a.test", "/", "a.test:8443"),
+            // A Host gives no scheme, so it is the target's. Nor does a host a URL named make up
+            // for another mention of it that can't be read.
+            (&["http://a.test", "https://b.test"], "http://a.test", "/", "b.test"),
+            (&["http://a.test", "https://b.test"], "http://a.test", "http://b.test/x", "a.test"),
+            (&["http://a.test", "https://b.test"], "http://a.test", "https://b.test/x", "b.test:99999"),
+            (&["http://a.test", "https://b.test"], "http://a.test", "b.test:443", "a.test"),
+            (&["http://a.test", "https://b.test"], "http://a.test", "https://b.test\\x", "a.test"),
         ] {
             let e = check(origins, target, line, host).unwrap_err().to_string();
             assert!(e.contains("isn't one of this secret's origins"), "{target} {line} {host}: {e}");

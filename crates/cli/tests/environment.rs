@@ -1252,7 +1252,9 @@ fn an_agent_cant_have_a_persons_process_use_a_secret_it_cant() {
         assert_eq!(run["run"]["errors"], 1, "{run}");
     }
     let sql = "SELECT CAST(request AS TEXT), error FROM history WHERE source = 'fuzz'";
-    for row in env.rows(sql) {
+    let rows = env.rows(sql);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in rows {
         assert!(
             row[0].as_str().unwrap().contains("«auth::not-filled:staging:kept»")
                 && !row[0].as_str().unwrap().contains("«auth::env:")
@@ -1453,6 +1455,28 @@ fn an_environment_that_cant_be_read_stops_only_what_uses_it() {
     env.ok(&["send", "--url", &origin]);
     server.one();
     assert!(env.refused(&[], &["send", "--environment", "staging", "--url", &origin], None).contains("can't be read"));
+    // What doesn't use it still works, and says why the rule that does isn't applied.
+    let why = |skipped: &Value| {
+        assert_eq!(skipped.as_array().unwrap().len(), 1, "{skipped}");
+        assert!(skipped[0]["id"] == 1 && skipped[0]["reason"].as_str().unwrap().contains("can't be read"), "{skipped}");
+    };
+    let rules = env.ok(&["rules", "list"]);
+    why(&rules["skipped"]);
+    assert_eq!(rules["environment"], "staging");
+    why(&env.ok(&["proxy", "status"])["rules_skipped"]);
+    let add = ["rules", "add", "--disabled", "--location", "request-header", "--name", "X-New", "--replace"];
+    why(&env.ok(&[&add[..], &["{{user}}"]].concat())["skipped"]);
+    // Nor does a rule with no variables need it, even as one that may set the Host.
+    why(&env.ok(&["rules", "add", "--location", "request-header", "--match", "nothing", "--replace", "x"])["skipped"]);
+    let raw = Some(&b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n"[..]);
+    let tested = env.ok_as(&[], &["rules", "test", "--as", "proxy"], raw);
+    why(&tested["skipped"]);
+    assert!(tested.to_string().contains("X-Plain: yes") && !tested.to_string().contains("{{user}}"), "{tested}");
+    env.ok_as(&[], &["rules", "test", "--rule", "2"], raw);
+    assert!(env.refused(&[], &["rules", "test", "--rule", "1"], raw).contains("can't be read"));
+    assert!(env
+        .refused(&[], &["rules", "test", "--rule", "2", "--environment", "staging"], raw)
+        .contains("can't be read"));
     // The proxy takes up its other settings, and leaves out the rule with the variable.
     let listen = env.ok(&["proxy", "start", "--listen", "127.0.0.1:0"])["listen"].as_str().unwrap().to_string();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -1465,6 +1489,50 @@ fn an_environment_that_cant_be_read_stops_only_what_uses_it() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(got.contains("\r\nX-Plain: yes\r\n") && !got.contains("X-User"), "{got}");
+
+    // It is listed with the ones that can be read, never with what it holds, and can be removed
+    // by a person: its rules then use no environment.
+    env.ok(&["environment", "create", "other"]);
+    let list = env.ok(&["environment", "list"]);
+    let staging = &list["environments"][1];
+    assert_eq!((&list["environments"][0]["name"], &staging["name"]), (&json!("other"), &json!("staging")));
+    assert!(staging["in_use"] == true && staging["variables"] == json!([]), "{list}");
+    assert!(staging["problem"].as_str().unwrap().starts_with("environment \"staging\": its stored"), "{list}");
+    assert!(list["environments"][0].get("problem").is_none() && !list.to_string().contains("S3CRET"), "{list}");
+    let text = env.run_as(&[], "text", &["environment", "list"], None);
+    assert!(
+        text.code == 0
+            && text.all.contains("\n  can't be used: environment \"staging\": its stored variables can't be read"),
+        "{}",
+        text.all
+    );
+    env.refused(&[AGENT], &["environment", "remove", "staging"], None);
+    assert!(env.refused(&[], &["environment", "remove", "gone"], None).starts_with("not_found:"));
+    assert_eq!(env.ok(&["environment", "remove", "staging"])["in_use"], Value::Null);
+    assert_eq!(env.ok(&["environment", "list"])["environments"].as_array().unwrap().len(), 1);
+    assert_eq!(env.ok(&["rules", "list"])["skipped"], json!([]));
+}
+
+#[test]
+fn a_rules_placeholder_stays_in_a_fuzz_row_refused_for_something_else() {
+    let server = Server::start();
+    let env = Env::new("rulerow");
+    let origin = server.origin();
+    env.staging(&origin);
+    let rule = ["rules", "add", "--applies-to", "fuzz", "--location", "request-header", "--name", "Authorization"];
+    env.ok(&[&rule[..], &["--replace", "Bearer {{token}}"]].concat());
+    // A header's name HTTP/2 can't carry: refused before its row is written.
+    let raw = b"GET / HTTP/1.1\nHost: 127.0.0.1\nX\xc2\xa71\xc2\xa7: v\n\n";
+    let args =
+        ["fuzz", "run", "--environment", "staging", "--http2", "--target", &origin, "-p", "list:(", "--no-encode"];
+    let run = env.ok_as(&[FROM], &[&args[..], &["-"]].concat(), Some(raw));
+    assert_eq!(run["run"]["errors"], 1, "{run}");
+    let rows = env.rows("SELECT CAST(request AS TEXT), error FROM history WHERE source = 'fuzz'");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (request, error) = (rows[0][0].as_str().unwrap(), rows[0][1].as_str().unwrap());
+    assert!(error.contains("can't be sent over HTTP/2"), "{error}");
+    assert!(request.contains("Authorization: Bearer «auth::env:staging:token»"), "{request}");
+    assert!(server.take().is_empty());
 }
 
 #[test]

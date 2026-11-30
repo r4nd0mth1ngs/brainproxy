@@ -621,8 +621,11 @@ impl VaultInner {
         // the TLS name, and what servers read differently. The scope may list such a host; each
         // secret's origins must too.
         let mut routed = crate::http::SendOptions { guard: None, ..Default::default() }.foreign_hosts(raw, target);
+        // The sites it names are checked below, with the scheme a URL gives. Here their host
+        // would be looked for under the target's.
+        let (named, all) = crate::environment::named_sites(raw);
+        routed.retain(|host| !(all && named.iter().any(|site| site.has_host(host))));
         routed.extend(sni.map(str::to_string));
-        let named = crate::environment::named_sites(raw);
         let lists = |e: &VaultEntry, host: &str| {
             let mut origins = e.origins.iter().filter_map(|o| Target::from_url(o).ok());
             origins.any(|t| t.scheme == target.scheme && t.host.eq_ignore_ascii_case(host))

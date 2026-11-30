@@ -117,8 +117,7 @@ pub fn environment(project: &Path, cmd: EnvironmentCmd, out: &Out) -> Result<(),
     let name = match cmd {
         EnvironmentCmd::List => {
             let in_use = store.environment_in_use()?;
-            let environments: Vec<Value> =
-                store.environments()?.iter().map(|e| e.shown(in_use.as_ref() == Some(&e.name))).collect();
+            let environments = store.environments_shown()?;
             let data = json!({"environments": environments, "in_use": in_use});
             out.ok(data, || match environments.is_empty() {
                 true => "no environments; make one with `brainproxy environment create NAME`".into(),
@@ -219,6 +218,9 @@ fn text(e: &Value) -> String {
         if e["in_use"] == true { ", used by match-and-replace rules" } else { "" },
         brainproxy_core::provenance::describe(e["origin"].as_str()),
     )];
+    if let Some(problem) = e["problem"].as_str() {
+        lines.push(format!("  can't be used: {}", escape_controls(problem)));
+    }
     for v in e["variables"].as_array().into_iter().flatten() {
         let name = str(&v["name"]);
         if v["secret"] != true {
