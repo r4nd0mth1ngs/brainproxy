@@ -123,7 +123,6 @@ export function autoMark(raw: string, binary = false): string {
   return line + (nl < 0 ? "" : head.slice(nl)) + (sep ? "\n\n" + body : "");
 }
 
-/** Fills an empty Host header (as in the blank template) from the target scheme://host[:port]. */
 export function FuzzerView() {
   const app = useApp();
   const [sub, setSub] = useState<"attack" | "results" | "runs">("attack");

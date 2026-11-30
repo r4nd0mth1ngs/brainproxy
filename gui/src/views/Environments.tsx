@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { run } from "../api";
 import { useApp } from "../store";
 import { confirm } from "../ui/Confirm";
-import { focusLost, useDialogFocus } from "../ui/dialogFocus";
+import { useDialogFocus } from "../ui/dialogFocus";
 import { usePoll } from "../ui/usePoll";
 import { useRunner } from "../ui/useRunner";
 import {
@@ -108,7 +108,9 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   const app = useApp();
   const exec = useRunner();
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog);
+  // Focus leaves with what had it (a field when the edit ends, a button that is now disabled),
+  // and without it Escape wouldn't reach the dialog.
+  useDialogFocus(dialog, true);
   const [chosen, setChosen] = useState(start);
   const [name, setName] = useState("");
   // With the environment it was opened in, which may be renamed or removed elsewhere meanwhile:
@@ -120,11 +122,6 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   const [latest, setLatest] = useState<Latest | null>(null);
   useEffect(() => setLatest((l) => nextLatest(l, all)), [all]);
   const environment = shownEnvironment(all, chosen, latest);
-  // Focus leaves with what had it (a field when the edit ends, a button that is now disabled),
-  // and without it Escape wouldn't reach the dialog. A question asked over it has focus itself.
-  useEffect(() => {
-    if (focusLost(document.activeElement, document.body)) dialog.current?.focus({ preventScroll: true });
-  });
   // Always for the environment shown, which stays the one shown: the list can change under it.
   const open = (d: VariableDraft) => {
     if (!environment) return;

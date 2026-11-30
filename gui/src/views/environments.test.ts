@@ -204,7 +204,8 @@ test("an environment that can't be read says so, and is never used", () => {
   assert.equal(environmentLabel(unread), "staging (can't be read)");
   const note = previewNote(broken, "staging", ["{{user}}"], "https://app.test");
   assert.ok(note?.warn && note.text === "staging can't be read, so nothing will be sent" && note.title === unread.problem);
-  assert.ok(rulesNote(broken, "{{user}}")?.warn);
+  assert.ok(rulesNote(broken, "{{user}}")?.warn && rulesNote(broken, "{{{{user}}}}")?.warn);
+  assert.equal(rulesNote(broken, "plain")?.warn, false);
   assert.ok(removeQuestion(unread).startsWith("Remove staging? Its variables can't be read") && !removeQuestion(unread).includes("0 variables"));
 });
 

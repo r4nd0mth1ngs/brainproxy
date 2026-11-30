@@ -2,7 +2,7 @@
 // the dialog, and when it closes focus goes back to what had it before, such as the button
 // that opened it.
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 // A <details> disclosure is reached by its summary.
 export const FOCUSABLE =
@@ -33,14 +33,20 @@ export const dialogClosed = (d: object) => {
 };
 export const isTopDialog = (d: object) => open[open.length - 1] === d;
 
-/** Keeps Tab inside `ref` while the component is mounted, and gives focus back when it unmounts. */
-export function useDialogFocus(ref: RefObject<HTMLElement | null>) {
+/**
+ * Keeps Tab inside `ref` while the component is mounted, and gives focus back when it unmounts.
+ * With `keep`, the dialog also takes focus back whenever it is lost while it is the one on top
+ * (what had it went away, such as a field or a button now disabled), so Escape still reaches it.
+ */
+export function useDialogFocus(ref: RefObject<HTMLElement | null>, keep = false) {
+  const token = useRef<object | null>(null);
   // Read while rendering, before an autoFocus in the dialog moves focus.
   const [before] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
   useEffect(() => {
     const dialog = ref.current;
     // Its own token: the element can be absent, and the same one may mount twice (Strict Mode).
     const me = {};
+    token.current = me;
     dialogOpened(me);
     // Focus has to be inside the dialog for Esc and its other keys to reach it. Focusable itself,
     // a click on its blank area keeps focus there instead of dropping it to the page; and one
@@ -68,4 +74,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>) {
       });
     };
   }, [ref, before]);
+  useEffect(() => {
+    if (keep && token.current && isTopDialog(token.current) && focusLost(document.activeElement, document.body)) ref.current?.focus({ preventScroll: true });
+  });
 }

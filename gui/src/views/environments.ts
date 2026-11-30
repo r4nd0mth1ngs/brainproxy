@@ -218,7 +218,11 @@ export function rulesNote(all: Environments | null, replace: string): Note | nul
   }
   const environment = find(all, all.in_use);
   if (!environment) return null;
-  if (environment.problem) return { text: `${all.in_use} can't be read, so rules with variables aren't applied`, title: environment.problem, warn: true };
+  if (environment.problem) {
+    return firstVariable(replace)
+      ? { text: `${all.in_use} can't be read, so the rule isn't applied`, title: environment.problem, warn: true }
+      : { text: `${all.in_use} can't be read: rules with variables aren't applied`, title: environment.problem, warn: false };
+  }
   const p = preview(environment, [replace], "");
   if (p.problems.length) return { text: `${p.problems[0]}: the rule isn't applied`, title: p.problems.join("\n"), warn: true };
   if (p.undefined.length) return { text: `Not in ${all.in_use}, so the rule isn't applied: ${listed(p.undefined)}`, warn: true };
