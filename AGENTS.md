@@ -48,7 +48,7 @@ Rust CLI does all of it. The desktop app and the MCP server are thin layers over
 ## Build and check
 
 ```bash
-scripts/check.sh            # what CI runs: cargo fmt --check, clippy -D warnings, cargo test, ZAP drift test
+scripts/check.sh            # what CI runs: cargo fmt --check, clippy -D warnings, nextest + doctests, ZAP drift test
 cargo build -p brainproxy   # the CLI (target/debug/brainproxy); the GUI's dev bridge runs this binary
 cargo test -p brainproxy --test mcp            # one integration suite (crates/cli/tests/*.rs)
 cargo test -p brainproxy-core <filter>         # core unit tests
@@ -61,12 +61,17 @@ npm test                    # node --test 'src/**/*.test.ts' (Node 23.6+ with ty
 npm run dev                 # the UI in a browser; open the #bridge=<token> URL it prints
 ```
 
-- `scripts/check.sh` takes about 10 to 15 minutes. CI also runs on Windows and macOS, so keep
-  paths, line endings and process handling portable.
+- `scripts/check.sh` runs the tests with `cargo nextest run --profile ci`, as CI does, which takes
+  about 7 minutes; install it with `cargo install cargo-nextest --locked`. Without it the script
+  falls back to `cargo test`, which runs the test binaries one after another and takes 20 minutes
+  or more. It builds line tables only (`CARGO_PROFILE_DEV_DEBUG`), like CI. On Linux, linking with
+  lld or mold instead of GNU ld (in your own `~/.cargo/config.toml`) makes the ~50 test binaries
+  much quicker to relink. CI also runs on Windows and macOS, so keep paths, line endings and
+  process handling portable.
 - `crates/cli/tests/browser_crawl.rs` and `login_replay.rs` start Chromium. They fail inside
   restrictive sandboxes (`socket() failed: Operation not permitted`) and under a very long
-  `TMPDIR` ("Socket path too long"). Cargo stops at the first failing test binary, so a failure
-  there hides every suite after it.
+  `TMPDIR` ("Socket path too long"). Under plain `cargo test`, Cargo stops at the first failing
+  test binary, so a failure there hides every suite after it; nextest runs them all.
 - GUI tests run under Node's type stripping, so use only erasable TypeScript: no `enum`,
   `namespace` or constructor parameter properties. Check with
   `gui/node_modules/.bin/tsc --noEmit -p gui --erasableSyntaxOnly`. If your Node can't strip types,
