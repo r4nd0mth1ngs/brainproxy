@@ -23,6 +23,7 @@ use crate::http::{parse_response_head, Client, RawRequest, SendOptions, Target};
 use crate::jobs::JobControl;
 use crate::scan::message::SetCookie;
 use crate::scan::passive::util::{decode_entities, now_unix, parse_http_date, tags, Tag};
+use crate::scan::passive::BesideWriter;
 use crate::sent::{RowBatch, RowWrite, Rows};
 use crate::store::Store;
 
@@ -206,15 +207,30 @@ pub(crate) fn rows(source: &'static str, save: &std::sync::mpsc::Sender<Save>) -
     Rows::new(source, move |w| drop(save.send(Save::Row(w))))
 }
 
-/// Saving and the passive scan on their own thread, beside the fetches. Everything queued
-/// since the last write is written in one transaction. The thread ends once every sender
-/// (and every [`Rows`] made by [`rows`]) is dropped; [`join_writer`] gives (new findings,
-/// record errors).
+/// Saving on one thread and the passive scan on another, both beside the fetches. Everything
+/// queued since the last write is written in one transaction. A request waits for its row
+/// before it goes out, so nothing slower than a write may run on the writer: the first scan
+/// builds the rules' patterns (many seconds in a debug build), and a script check may take
+/// seconds on each exchange. The threads end once every sender (and every [`Rows`] made by
+/// [`rows`]) is dropped and the rows are scanned; [`join_writer`] gives (new findings, record
+/// errors).
 pub(crate) fn spawn_writer(project: &Path) -> Result<(std::sync::mpsc::Sender<Save>, Writer)> {
+    let scan = BesideWriter::new(Store::open(project)?);
+    spawn_writer_with(project, move |completed| scan.run(completed))
+}
+
+/// [`spawn_writer`] with `scan` on the scan thread: it is sent the rows each write completed,
+/// and returns the new findings.
+fn spawn_writer_with(
+    project: &Path,
+    scan: impl FnOnce(std::sync::mpsc::Receiver<Vec<i64>>) -> Result<usize> + Send + 'static,
+) -> Result<(std::sync::mpsc::Sender<Save>, Writer)> {
     let (save, saved) = std::sync::mpsc::channel::<Save>();
     let mut store = Store::open(project)?;
     let writer = std::thread::spawn(move || -> Result<(usize, usize)> {
-        let (mut new_findings, mut record_errors) = (0, 0);
+        let (to_scan, completed) = std::sync::mpsc::channel();
+        let scanner = std::thread::spawn(move || scan(completed));
+        let mut record_errors = 0;
         while let Ok(first) = saved.recv() {
             let mut rows = RowBatch::default();
             let mut unsent = Vec::new();
@@ -239,12 +255,12 @@ pub(crate) fn spawn_writer(project: &Path) -> Result<(std::sync::mpsc::Sender<Sa
                     }
                 }
             }
-            // A row the passive scan passed while it was pending is scanned now.
-            for id in written.completed {
-                new_findings += crate::scan::passive::scan_late(&mut store, id)?;
-            }
-            new_findings += crate::scan::passive::scan_pending(&mut store)?.new_findings;
+            // A scan that failed has let go of its end; its error is returned below.
+            let _ = to_scan.send(written.completed);
         }
+        drop(to_scan);
+        let new_findings =
+            scanner.join().map_err(|_| Error::Protocol("the crawl's passive scan panicked".into()))??;
         Ok((new_findings, record_errors))
     });
     Ok((save, writer))
@@ -1154,6 +1170,43 @@ fn form_encode(s: &str) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A request goes out only once its row is written, so a scan that takes long (the first
+    /// one builds every rule's patterns) must not hold the next row up.
+    #[tokio::test]
+    async fn rows_are_written_while_the_scan_is_busy() {
+        let dir = std::env::temp_dir().join(format!("bp-crawl-writer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (busy, scanning) = std::sync::mpsc::channel::<()>();
+        let (finish, finished) = std::sync::mpsc::channel::<()>();
+        let (save, writer) = spawn_writer_with(&dir.join("p.bpdb"), move |completed| {
+            let mut seen = 0;
+            for ids in completed {
+                seen += ids.len();
+                let _ = busy.send(());
+                let _ = finished.recv();
+            }
+            Ok(seen)
+        })
+        .unwrap();
+        let rows = rows("crawl", &save);
+        let target = Target::from_url("http://a.test").unwrap();
+        let request = || b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n".to_vec();
+
+        let mut first = rows.open(&target, request()).await.unwrap();
+        tokio::task::spawn_blocking(move || scanning.recv()).await.unwrap().unwrap();
+        // The scan is at work now, until it is told to finish.
+        first.answered_with(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", 1);
+        let next = tokio::time::timeout(Duration::from_secs(20), rows.open(&target, request())).await;
+        // Let go of before the check, so that a failure here doesn't leave the threads waiting.
+        drop(finish);
+        next.expect("a row waited for the scan").unwrap().failed("not sent by this test");
+        drop((first, save, rows));
+        let (scanned, record_errors) = join_writer(writer).await.unwrap();
+        assert_eq!((scanned, record_errors), (2, 0), "the scan was told of both rows");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn extracts_links_forms_and_robots() {

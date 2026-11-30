@@ -9,7 +9,7 @@
 pub mod rules;
 pub mod util;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -528,6 +528,11 @@ pub fn scan_later(store: &Store, ids: &[i64]) -> Result<()> {
 
 /// Scans every capture recorded since the last call, and the rows left by [`scan_later`].
 pub fn scan_pending(store: &mut Store) -> Result<ScanStats> {
+    scan_pending_with(store, |_| {})
+}
+
+/// [`scan_pending`], telling `scanned` each row it scans on its way from the last call's.
+fn scan_pending_with(store: &mut Store, mut scanned: impl FnMut(i64)) -> Result<ScanStats> {
     let settings: PassiveSettings = store.setting(SETTINGS_KEY)?;
     let mut last: i64 = store.meta_get(WATERMARK_KEY)?.and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut stats = ScanStats { last_id: last, ..Default::default() };
@@ -557,6 +562,7 @@ pub fn scan_pending(store: &mut Store) -> Result<ScanStats> {
             let findings = scan_message_with(msg, &settings, &scripts);
             stats.new_findings += store.record_passive_findings(msg, &findings, page_level)?;
             stats.scanned += 1;
+            scanned(msg.history_id);
         }
         last = batch_last;
         if batch.len() < BATCH {
@@ -587,6 +593,59 @@ pub fn scan_late(store: &mut Store, id: i64) -> Result<usize> {
         new += store.record_passive_findings(msg, &scan_message(msg, &settings), page_level)?;
     }
     Ok(new)
+}
+
+/// The passive scan of a writer thread's rows, on another thread and connection, so that rows
+/// (and the requests that wait for them) are written while it scans. A row can then be completed
+/// between two reads here: [`scan_pending`] scans it before this is told that it is complete,
+/// and scanning it again as a late row would count its findings twice. The rows it scanned are
+/// remembered for that.
+/// ponytail: only this scan's rows are. Another process scanning the project meanwhile (a proxy
+/// with traffic) can scan a row too and count its findings again, as it could before this had a
+/// thread of its own, but the longer this is behind, the likelier that is. If it matters, rows
+/// need to be claimed in the project file before they are scanned.
+pub(crate) struct BesideWriter {
+    store: Store,
+    scanned: HashSet<i64>,
+    new_findings: usize,
+}
+
+impl BesideWriter {
+    pub(crate) fn new(store: Store) -> Self {
+        Self { store, scanned: HashSet::new(), new_findings: 0 }
+    }
+
+    /// Scans until the writer lets go of `completed`, where it sends the rows each of its writes
+    /// completed (none, for a write that only made new ones). Returns the new findings.
+    pub(crate) fn run(mut self, completed: std::sync::mpsc::Receiver<Vec<i64>>) -> Result<usize> {
+        while let Ok(ids) = completed.recv() {
+            // Every row known to be complete goes before the ones after it.
+            for ids in std::iter::once(ids).chain(completed.try_iter()) {
+                self.completed(&ids)?;
+            }
+            self.pending()?;
+        }
+        Ok(self.new_findings)
+    }
+
+    /// Scans those of the now complete rows `ids` that were passed while they were pending.
+    fn completed(&mut self, ids: &[i64]) -> Result<()> {
+        for id in ids {
+            if !self.scanned.remove(id) {
+                self.new_findings += scan_late(&mut self.store, *id)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pending(&mut self) -> Result<()> {
+        let scanned = &mut self.scanned;
+        let stats = scan_pending_with(&mut self.store, |id| {
+            scanned.insert(id);
+        })?;
+        self.new_findings += stats.new_findings;
+        Ok(())
+    }
 }
 
 /// Rescans all history from the start and counts every passive finding again. Findings found
@@ -945,6 +1004,39 @@ mod tests {
         assert!(next.new_findings > 0 && findings(&store) > before, "{next:?}");
         // Once: the list is empty again.
         assert_eq!(scan_pending(&mut store).unwrap().scanned, 0);
+    }
+
+    /// A row is scanned once, whether it was completed before the scan beside its writer reached
+    /// it (and so before the scan was told) or after.
+    #[test]
+    fn rows_completed_beside_the_scan_are_scanned_once() {
+        let target = Target::from_url("http://a.test").unwrap();
+        let request = b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n";
+        let pending = Capture::new("crawl", &target, request, None, None, Some(crate::sent::PENDING));
+        let response = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<p>http://10.11.12.13:8080/</p>";
+        let answered = Capture::new("crawl", &target, request, Some(response), Some(1), None);
+        let hits = |s: &Store| {
+            let rows = s.query("SELECT min(hits), max(hits) FROM findings", &[], 1, 100).unwrap().rows;
+            (rows[0][0].as_i64(), rows[0][1].as_i64())
+        };
+
+        for told_late in [true, false] {
+            let mut scan = BesideWriter::new(Store::open_in_memory().unwrap());
+            let id = scan.store.record(&pending).unwrap();
+            if told_late {
+                scan.store.update_capture(id, &answered).unwrap();
+                scan.pending().unwrap();
+                assert_eq!(hits(&scan.store), (Some(1), Some(1)), "scanned before it was told");
+            } else {
+                scan.pending().unwrap();
+                assert_eq!(hits(&scan.store), (None, None), "passed while pending");
+                scan.store.update_capture(id, &answered).unwrap();
+            }
+            scan.completed(&[id]).unwrap();
+            scan.pending().unwrap();
+            assert_eq!(hits(&scan.store), (Some(1), Some(1)), "told late: {told_late}");
+            assert!(scan.new_findings > 0);
+        }
     }
 
     /// A single-page app answers every unknown path with its start page: a page-level finding
