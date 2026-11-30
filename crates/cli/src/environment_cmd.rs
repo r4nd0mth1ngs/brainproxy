@@ -190,7 +190,7 @@ pub fn environment(project: &Path, cmd: EnvironmentCmd, out: &Out) -> Result<(),
             )?;
             store.environment_use(name.as_deref())?;
             let mut data = json!({"in_use": name});
-            if let Some(w) = crate::proxy_cmd::environment_host_warning(&store, out)? {
+            if let Some(w) = crate::proxy_cmd::environment_host_warning(&store, out) {
                 data["host_warning"] = json!(w);
             }
             out.ok(data, || match &name {
@@ -203,7 +203,7 @@ pub fn environment(project: &Path, cmd: EnvironmentCmd, out: &Out) -> Result<(),
     let in_use = store.environment_in_use()?.as_ref() == Some(&name);
     let shown = store.environment(&name)?.shown(in_use);
     let mut data = json!({"environment": shown});
-    if let Some(w) = changed.then(|| crate::proxy_cmd::environment_host_warning(&store, out)).transpose()?.flatten() {
+    if let Some(w) = (changed && in_use).then(|| crate::proxy_cmd::environment_host_warning(&store, out)).flatten() {
         data["host_warning"] = json!(w);
     }
     out.ok(data, || text(&shown));

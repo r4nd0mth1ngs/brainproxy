@@ -3228,19 +3228,17 @@ fn check_rule_host(store: &Store, rule: &Rule, test: bool, out: &Out) -> Result<
 
 /// Warns a person whose change to the environment in use (or to which one is) has an enabled
 /// rule put a Host the scope doesn't list on requests, as saving the rule would have. An
-/// agent's rules and values are checked on each request instead.
-pub(crate) fn environment_host_warning(store: &Store, out: &Out) -> Result<Option<String>, Error> {
+/// agent's rules and values are checked on each request instead. The change is made by now, so
+/// a check that fails says nothing rather than make it look as if it wasn't; a rule this build
+/// can't read (a newer one wrote it) isn't applied, so it isn't checked.
+pub(crate) fn environment_host_warning(store: &Store, out: &Out) -> Option<String> {
     if crate::mcp::in_tool_call() {
-        return Ok(None);
+        return None;
     }
-    let rules: Vec<Rule> = store.setting(RULES_KEY)?;
-    let named = rules.iter().filter(|r| r.enabled && brainproxy_core::environment::has_names(&r.replace));
-    for rule in named {
-        if let Some(warning) = check_rule_host(store, rule, true, out)? {
-            return Ok(Some(warning));
-        }
-    }
-    Ok(None)
+    let rules: Vec<Value> = store.setting(RULES_KEY).ok()?;
+    let rules = rules.into_iter().filter_map(|r| serde_json::from_value::<Rule>(r).ok());
+    let mut named = rules.filter(|r| r.enabled && brainproxy_core::environment::has_names(&r.replace));
+    named.find_map(|rule| check_rule_host(store, &rule, true, out).ok().flatten())
 }
 
 /// The Host the scope doesn't list that a request rule would put on requests: one its

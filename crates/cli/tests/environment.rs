@@ -535,20 +535,20 @@ fn a_secret_goes_to_no_site_its_request_could_be_routed_to_but_its_origins() {
     // The scope lists that host, so it may be sent to; the secret's origins don't.
     for who in [&[FROM][..], &[FROM, AGENT]] {
         let e = env.refused(who, &send, None);
-        assert!(e.contains("may be routed by tenant.test"), "{e}");
+        assert!(e.contains("names tenant.test, which isn't one of this secret's origins"), "{e}");
     }
     let absolute = b"GET http://tenant.test/ HTTP/1.1\nHost: 127.0.0.1\nX-T: {{token}}\n\n";
     let args = ["send", "--environment", "staging", "--target", &origin];
-    assert!(env.refused(&[FROM], &args, Some(absolute)).contains("may be routed by tenant.test"));
-    // A second request after the body is another way in. Nor can a payload name the host.
+    assert!(env.refused(&[FROM], &args, Some(absolute)).contains("names http://tenant.test, which isn't"));
+    // A second request after the body is another way in, and a payload position in the Host
+    // could name any: the run isn't started.
     let two =
         b"GET / HTTP/1.1\nHost: 127.0.0.1\nX-T: {{token}}\nContent-Length: 0\n\nGET /2 HTTP/1.1\r\nHost: x\r\n\r\n";
     let more = [&args[..], &["--remove-header", "Content-Length"]].concat();
     assert!(env.refused(&[FROM], &more, Some(two)).contains("a second request after the body"));
     let fuzz = ["fuzz", "run", "--environment", "staging", "--url", &origin, "-H", "X-T: {{token}}", "-H"];
     let e = env.refused(&[FROM], &[&fuzz[..], &["Host: §a§", "-p", "list:tenant.test"]].concat(), None);
-    assert!(e.contains("may be routed by"), "{e}");
-    assert!(server.take().is_empty());
+    assert!(e.contains("isn't one of this secret's origins") && server.take().is_empty(), "{e}");
     env.ok(&["environment", "set", "staging", "token", "--origin", &origin, "--origin", "http://tenant.test"]);
     env.ok(&send);
     assert!(server.one().contains(&format!("\r\nX-T: {SECRET}\r\n")));
@@ -1254,7 +1254,8 @@ fn an_agent_cant_have_a_persons_process_use_a_secret_it_cant() {
     let sql = "SELECT CAST(request AS TEXT), error FROM history WHERE source = 'fuzz'";
     for row in env.rows(sql) {
         assert!(
-            !row[0].as_str().unwrap().contains("«auth::env:")
+            row[0].as_str().unwrap().contains("«auth::not-filled:staging:kept»")
+                && !row[0].as_str().unwrap().contains("«auth::env:")
                 && row[1].as_str().unwrap().contains("a payload can't name"),
             "{row}"
         );
@@ -1322,11 +1323,19 @@ fn an_agent_cant_have_a_persons_process_use_a_secret_it_cant() {
         "{rows:?}"
     );
     env.ok(&["intercept", "enable"]);
-    std::thread::sleep(Duration::from_millis(1500));
+    // Asks until the proxy has reloaded: until then, a request isn't held.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (browser, id) = loop {
+        let listen = listen.clone();
+        let browser = std::thread::spawn(move || through(&listen, port, "/held"));
+        let held = env.ok(&["intercept", "list", "--wait", "2"]);
+        if let Some(id) = held["items"][0]["id"].as_i64() {
+            break (browser, id.to_string());
+        }
+        assert!(Instant::now() < deadline, "never held: {held}");
+        browser.join().unwrap();
+    };
     server.take();
-    let browser = std::thread::spawn(move || through(&listen, port, "/held"));
-    let held = env.ok(&["intercept", "list", "--wait", "15"]);
-    let id = held["items"][0]["id"].to_string();
     let edit = |ph: &str| format!("GET /edited HTTP/1.1\nHost: 127.0.0.1:{port}\nX-T: {ph}\nConnection: close\n\n");
     let forward = ["intercept", "forward", &id, "--file", "-"];
     let e = env.refused(&[AGENT, FROM], &forward, Some(edit(person).as_bytes()));
@@ -1411,6 +1420,54 @@ fn an_agent_stays_within_the_limits_a_person_set() {
 }
 
 #[test]
+fn agents_leave_people_room_and_can_always_make_some() {
+    let env = Env::new("room");
+    for n in 0..20 {
+        env.ok_as(&[AGENT], &["environment", "create", &format!("a{n}")], None);
+    }
+    assert!(env.refused(&[AGENT], &["environment", "create", "more"], None).contains("at most 20"));
+    env.ok(&["environment", "create", "person"]);
+    // Over an agent's half of what a project holds, it adds nothing, but still removes its own.
+    env.ok_as(&[AGENT], &["environment", "set", "a0", "v", "x"], None);
+    let db = rusqlite::Connection::open(&env.project).unwrap();
+    let sql = "UPDATE environments SET variables = json_array(json_object('name', 'big', 'value', hex(zeroblob(1100000)))) WHERE name = 'person'";
+    assert_eq!(db.execute(sql, []).unwrap(), 1);
+    drop(db);
+    assert!(env.refused(&[AGENT], &["environment", "set", "a0", "w", "x"], None).contains("at most 4 MiB"));
+    env.ok_as(&[AGENT], &["environment", "unset", "a0", "v"], None);
+    env.ok(&["environment", "set", "a0", "w", "x"]);
+}
+
+#[test]
+fn an_environment_that_cant_be_read_stops_only_what_uses_it() {
+    let server = Server::start();
+    let env = Env::new("unreadable");
+    let origin = server.origin();
+    env.staging(&origin);
+    env.ok(&["rules", "add", "--location", "request-header", "--name", "X-User", "--replace", "{{user}}"]);
+    env.ok(&["rules", "add", "--location", "request-header", "--name", "X-Plain", "--replace", "yes"]);
+    env.ok(&["environment", "use", "staging"]);
+    let db = rusqlite::Connection::open(&env.project).unwrap();
+    db.execute("UPDATE environments SET variables = 'S3CRET'", []).unwrap();
+    drop(db);
+    env.ok(&["send", "--url", &origin]);
+    server.one();
+    assert!(env.refused(&[], &["send", "--environment", "staging", "--url", &origin], None).contains("can't be read"));
+    // The proxy takes up its other settings, and leaves out the rule with the variable.
+    let listen = env.ok(&["proxy", "start", "--listen", "127.0.0.1:0"])["listen"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let got = loop {
+        through(&listen, server.port, "/");
+        let got = server.one();
+        if got.contains("X-Plain") || Instant::now() > deadline {
+            break got;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(got.contains("\r\nX-Plain: yes\r\n") && !got.contains("X-User"), "{got}");
+}
+
+#[test]
 fn a_rule_with_a_secret_where_none_can_go_is_left_out() {
     let server = Server::start();
     let env = Env::new("norule");
@@ -1445,8 +1502,19 @@ fn a_person_is_warned_when_a_variable_has_a_rule_send_another_host() {
     let set = |v: &str| env.ok(&["environment", "set", "e", "vhost", v]);
     assert!(set("127.0.0.1").get("host_warning").is_none());
     assert!(set("evil.test")["host_warning"].as_str().unwrap().contains("evil.test"));
+    // Not for a change to another one.
+    env.ok(&["environment", "create", "other"]);
+    assert!(env.ok(&["environment", "set", "other", "vhost", "evil.test"]).get("host_warning").is_none());
     env.ok(&["environment", "use", "--none"]);
     assert!(env.ok(&["environment", "use", "e"])["host_warning"].as_str().unwrap().contains("evil.test"));
+
+    // A rule only a newer build can read doesn't make a change that was made look as if it failed.
+    let db = rusqlite::Connection::open(&env.project).unwrap();
+    let sql = "UPDATE meta SET value = json_insert(value, '$[#]', json('{\"id\": 99, \"location\": \"new\"}')) WHERE key = 'setting.rules'";
+    assert_eq!(db.execute(sql, []).unwrap(), 1);
+    drop(db);
+    assert!(set("evil.test")["host_warning"].as_str().unwrap().contains("evil.test"));
+    assert!(set("127.0.0.1").get("host_warning").is_none());
 }
 
 #[test]

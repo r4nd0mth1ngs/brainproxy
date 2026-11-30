@@ -512,12 +512,6 @@ fn host_verdict(
     Ok(Some(warning))
 }
 
-/// Whether `text` could hold a secret variable's placeholder, as it is or escaped in JSON: a
-/// quick look, so that the project is opened only for a call that might.
-fn may_hold_secret(text: &[u8]) -> bool {
-    brainproxy_core::environment::holds_secret(text) || text.contains(&b'\\')
-}
-
 /// How long a cancelled or timed-out call may take to exit after SIGTERM (recording what it
 /// sent) before it is killed.
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
@@ -1087,10 +1081,15 @@ impl Server {
         // A command that only reads (a `query` for the rows that hold one, say) keeps nothing.
         let Hints(read_only, ..) = hints(&command);
         if !read_only {
-            let given = argv.iter().map(String::as_bytes).chain(stdin.as_deref());
-            for text in given.filter(|text| may_hold_secret(text)) {
+            // A flag's value is after its `=`, and may be JSON of its own.
+            let values = argv.iter().filter_map(|a| a.strip_prefix("--")?.split_once('=')).map(|(_, v)| v.as_bytes());
+            let given = argv.iter().map(String::as_bytes).chain(values).chain(stdin.as_deref());
+            let held: Vec<&[u8]> =
+                given.filter(|text| !brainproxy_core::environment::given_placeholders(text).is_empty()).collect();
+            // The project is opened only for a call that has one.
+            if !held.is_empty() {
                 let checked = brainproxy_core::store::Store::open(&self.project)
-                    .and_then(|store| store.check_agent_placeholders(text));
+                    .and_then(|store| held.iter().try_for_each(|text| store.check_agent_placeholders(text)));
                 if let Err(e) = checked {
                     return Ok(failure(&command, e.kind(), &e.to_string()));
                 }

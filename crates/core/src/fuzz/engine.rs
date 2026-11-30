@@ -373,7 +373,24 @@ pub async fn run(
                         res.error = Some(e.to_string());
                         // Refused before it went out (or its row couldn't be written): no row yet.
                         (cfg.store == StoreMode::All && row.is_none())
-                            .then(|| crate::environment::broken(&request))
+                            .then(|| {
+                                // One refused for a placeholder isn't kept with it. A template's
+                                // own stays in a request refused for something else.
+                                let sni = client.sni(&target);
+                                let made =
+                                    crate::environment::placeholders(&request).iter().any(|(_, ph)| !own.contains(ph));
+                                let vault = client.options().guard.as_ref().map(|g| &g.vault);
+                                let refused = || {
+                                    vault.is_some_and(|v| {
+                                        v.check_environments(&request, &target, sni.as_deref()).is_err()
+                                    })
+                                };
+                                if made || refused() {
+                                    crate::environment::broken(&request)
+                                } else {
+                                    request.clone()
+                                }
+                            })
                             .map(|unsent| Capture::new("fuzz", &target, &unsent, None, None, Some(&e.to_string())))
                     }
                 };

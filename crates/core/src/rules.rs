@@ -1951,7 +1951,9 @@ fn request_rules<'a>(
         // move one, which a person's process would fill in: such a rule's changes don't stay.
         let agents = match &rule.replacer {
             Replacer::Text(text) if rule.origin.as_deref() == Some("mcp") || text.by_agent => {
-                Some((text, first.clone(), headers.clone(), body.clone()))
+                // A body is copied, and looked through, only for a rule that can change it.
+                let body_rule = rule.location == RuleLocation::RequestBody;
+                Some((text, first.clone(), headers.clone(), body_rule.then(|| body.clone())))
             }
             _ => None,
         };
@@ -1959,11 +1961,12 @@ fn request_rules<'a>(
         if let Some((line, lines)) = kept.filter(|_| cx.failed.get()) {
             (first, headers) = (line, lines);
         } else if let Some((_, line, lines, old)) = agents.filter(|(text, line, lines, old)| {
-            let before = secret_parts(line, lines, old);
-            let after = secret_parts(&first, &headers, &body);
+            let before = secret_parts(line, lines, old.as_deref().unwrap_or_default());
+            let after = secret_parts(&first, &headers, if old.is_some() { &body } else { &[] });
             changed && after.iter().any(|part| !before.contains(part) && !text.wrote(part))
         }) {
-            (first, headers, body) = (line, lines, old);
+            (first, headers) = (line, lines);
+            body = old.unwrap_or(body);
             if !run.quiet {
                 eprintln!(
                     "brainproxy: match-and-replace rule {} left a request as it was: an agent's rule can't put a \

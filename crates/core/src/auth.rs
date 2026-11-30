@@ -622,6 +622,7 @@ impl VaultInner {
         // secret's origins must too.
         let mut routed = crate::http::SendOptions { guard: None, ..Default::default() }.foreign_hosts(raw, target);
         routed.extend(sni.map(str::to_string));
+        let named = crate::environment::named_sites(raw);
         let lists = |e: &VaultEntry, host: &str| {
             let mut origins = e.origins.iter().filter_map(|o| Target::from_url(o).ok());
             origins.any(|t| t.scheme == target.scheme && t.host.eq_ignore_ascii_case(host))
@@ -646,6 +647,10 @@ impl VaultInner {
             }
             if let Some(why) = wrong {
                 return no(why.to_string());
+            }
+            let origins: Vec<Target> = e.origins.iter().filter_map(|o| Target::from_url(o).ok()).collect();
+            if let Some(site) = named.iter().find(|site| !origins.iter().any(|o| site.is(o, target))) {
+                return no(format!("the request names {}, which isn't one of this secret's origins", site.shown));
             }
             if let Some(host) = routed.iter().find(|host| !lists(e, host)) {
                 return no(format!("the request may be routed by {host}, which isn't one of this secret's origins"));
@@ -763,6 +768,10 @@ impl Vault {
     /// before it does anything, and every request is checked again as it goes out.
     /// `sni` is the TLS server name sent in place of the target's host, if one is.
     pub fn check_environments(&self, raw: &[u8], target: &Target, sni: Option<&str>) -> Result<()> {
+        // Looked for before the lock, which every send takes: most requests have none.
+        if !crate::environment::holds_secret(raw) {
+            return Ok(());
+        }
         self.0.lock().unwrap().check_environments(raw, target, sni)
     }
 
@@ -1141,6 +1150,12 @@ fn fill(
                     .take_while(|&c| c != '»')
                     .chain(Some('»'))
                     .collect();
+                if shown.starts_with(crate::environment::NOT_FILLED) {
+                    return Err(Error::InvalidInput(format!(
+                        "{shown} was a secret variable's placeholder in a request that was refused for it, so it's \
+                         never filled in: write the variable's name ({{{{name}}}}) and choose its environment"
+                    )));
+                }
                 return Err(Error::InvalidInput(format!(
                     "no value for {shown} in this request: the auth profile was removed, has not logged in \
                      (`auth login`), its password variable is unset, or the placeholder is outside its header"

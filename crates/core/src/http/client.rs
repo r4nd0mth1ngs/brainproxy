@@ -606,7 +606,10 @@ impl Client {
     /// takes a while), so a request a signer fills is filled on the blocking pool.
     pub async fn fill_auth<'a>(&self, bytes: &'a [u8], target: &Target) -> Result<std::borrow::Cow<'a, [u8]>> {
         let Some(g) = &self.opts.guard else { return Ok(std::borrow::Cow::Borrowed(bytes)) };
-        g.vault.check_environments(bytes, target, self.sni(target).as_deref())?;
+        // Filling them in checks them too, but not against the server name sent.
+        if let Some(sni) = self.sni(target) {
+            g.vault.check_environments(bytes, target, Some(&sni))?;
+        }
         if !g.vault.signs(bytes) {
             return g.vault.resolve(bytes, target);
         }

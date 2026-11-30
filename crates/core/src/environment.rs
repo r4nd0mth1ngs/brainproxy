@@ -53,6 +53,9 @@ pub const SECRET_ENV_PREFIX: &str = "BRAINPROXY_SECRET_";
 /// refuses them, an access-control test that takes credentials off.
 pub(crate) const MARK: &str = "«auth::env:";
 
+/// How a placeholder that is never filled in starts (see [`broken`]).
+pub(crate) const NOT_FILLED: &str = "«auth::not-filled:";
+
 const MAX_NAME: usize = 64;
 const MAX_ENVIRONMENTS: i64 = 100;
 /// How many of them, and how much of what they hold, an agent can make, so a person always
@@ -173,7 +176,7 @@ pub fn broken(request: &[u8]) -> Vec<u8> {
     let (mut out, mut rest) = (Vec::with_capacity(request.len()), request);
     while let Some(i) = find(rest, MARK.as_bytes()) {
         out.extend_from_slice(&rest[..i]);
-        out.extend_from_slice("«auth::not-filled:".as_bytes());
+        out.extend_from_slice(NOT_FILLED.as_bytes());
         rest = &rest[i + MARK.len()..];
     }
     out.extend_from_slice(rest);
@@ -742,6 +745,84 @@ pub(crate) fn placeholders(text: &[u8]) -> Vec<(usize, String)> {
     out
 }
 
+/// The secret variables' placeholders in `text`, something given to a command. Text that is
+/// JSON is read as that too, as it can write any character as an escape.
+pub fn given_placeholders(text: &[u8]) -> Vec<String> {
+    fn strings(v: &Value, out: &mut Vec<u8>) {
+        match v {
+            Value::String(s) => out.extend_from_slice(s.as_bytes()),
+            Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+            Value::Object(o) => o.iter().for_each(|(k, v)| {
+                out.extend_from_slice(k.as_bytes());
+                out.push(b'\n');
+                strings(v, out);
+            }),
+            _ => {}
+        }
+        out.push(b'\n');
+    }
+    let mut found = placeholders(text);
+    // Only an escape can hide one from the search above.
+    if text.contains(&b'\\') {
+        if let Ok(json) = serde_json::from_slice::<Value>(text) {
+            let mut decoded = Vec::new();
+            strings(&json, &mut decoded);
+            found.extend(placeholders(&decoded));
+        }
+    }
+    found.into_iter().map(|(_, ph)| ph).collect()
+}
+
+/// A site a request names for itself, as far as it says: a Host header may give no port, and
+/// gives no scheme.
+pub(crate) struct NamedSite {
+    /// As the request has it.
+    pub shown: String,
+    site: Target,
+    port: bool,
+    scheme: bool,
+}
+
+impl NamedSite {
+    /// Whether it is `origin`. What it doesn't say is as it is for `sent_to`, the target the
+    /// request goes to (but a Host without a port says nothing of the port: it is often left out).
+    pub(crate) fn is(&self, origin: &Target, sent_to: &Target) -> bool {
+        let scheme = if self.scheme { &self.site.scheme } else { &sent_to.scheme };
+        origin.host.eq_ignore_ascii_case(&self.site.host)
+            && origin.scheme == *scheme
+            && (!self.port || origin.port == self.site.port)
+    }
+}
+
+/// The sites `raw` names in its Host headers and, when it is a URL, its request target. One
+/// that can't be read as a host is left to the check on where the request may be routed.
+pub(crate) fn named_sites(raw: &[u8]) -> Vec<NamedSite> {
+    let head = String::from_utf8_lossy(crate::http::request::split_head_body_lenient(raw).0).into_owned();
+    let mut lines = head.lines();
+    let mut out = Vec::new();
+    let line = lines.next().unwrap_or_default();
+    if let Some(url) = line.split(' ').nth(1).filter(|t| !t.starts_with('/') && t.contains("://")) {
+        if let Ok(site) = Target::from_url(url) {
+            out.push(NamedSite { shown: site.origin(), site, port: true, scheme: true });
+        }
+    }
+    for (name, value) in lines.filter_map(|l| l.split_once(':')) {
+        let value = value.trim();
+        if !name.trim().eq_ignore_ascii_case("host") || value.is_empty() {
+            continue;
+        }
+        // Read under two schemes, a port that was left out is each one's own.
+        let (Ok(site), Ok(other)) =
+            (Target::from_url(&format!("http://{value}")), Target::from_url(&format!("https://{value}")))
+        else {
+            continue;
+        };
+        let port = site.port == other.port;
+        out.push(NamedSite { shown: value.to_string(), site, port, scheme: false });
+    }
+    out
+}
+
 /// The parts of a request (its line, headers and body) that hold a secret's placeholder.
 pub(crate) fn secret_parts(first: &str, headers: &[String], body: &[u8]) -> Vec<Vec<u8>> {
     let head = std::iter::once(first).chain(headers.iter().map(String::as_str)).map(str::as_bytes);
@@ -961,7 +1042,9 @@ impl Store {
                 |r| r.get(0),
             )?;
             let limit = if crate::provenance::origin() == "mcp" { MAX_STORED / 2 } else { MAX_STORED };
-            if json.len() + usize::try_from(others).unwrap_or(usize::MAX) > limit {
+            let was = serde_json::to_string(&was.variables).map_or(0, |was| was.len());
+            // What makes room is always allowed.
+            if json.len() > was && json.len() + usize::try_from(others).unwrap_or(usize::MAX) > limit {
                 return Err(Error::InvalidInput(format!(
                     "a project's environments hold at most {} MiB in all (half of it when an agent adds to them)",
                     MAX_STORED >> 20
@@ -980,28 +1063,9 @@ impl Store {
 
     /// Refuses `text`, something an agent gives a command, when it holds the placeholder of a
     /// secret variable an agent can't use. Its own process would never fill it in, but what it
-    /// saves (a macro, a Replay tab, an edit to a held request) a person's may send. Text that is
-    /// JSON is read as that too, as it can write any character as an escape.
+    /// saves (a macro, a Replay tab, an edit to a held request) a person's may send.
     pub fn check_agent_placeholders(&self, text: &[u8]) -> Result<()> {
-        fn strings(v: &Value, out: &mut Vec<u8>) {
-            match v {
-                Value::String(s) => out.extend_from_slice(s.as_bytes()),
-                Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
-                Value::Object(o) => o.iter().for_each(|(k, v)| {
-                    out.extend_from_slice(k.as_bytes());
-                    out.push(b'\n');
-                    strings(v, out);
-                }),
-                _ => {}
-            }
-            out.push(b'\n');
-        }
-        let mut found = placeholders(text);
-        if let Ok(json) = serde_json::from_slice::<Value>(text) {
-            let mut decoded = Vec::new();
-            strings(&json, &mut decoded);
-            found.extend(placeholders(&decoded));
-        }
+        let found = given_placeholders(text);
         if found.is_empty() {
             return Ok(());
         }
@@ -1013,8 +1077,8 @@ impl Store {
                 }
             }
         }
-        match found.into_iter().find(|(_, ph)| !usable.contains(ph)) {
-            Some((_, ph)) => Err(Error::InvalidInput(format!(
+        match found.into_iter().find(|ph| !usable.contains(ph)) {
+            Some(ph) => Err(Error::InvalidInput(format!(
                 "{ph}: an agent can use only secret variables read from {SECRET_ENV_PREFIX}* environment variables, \
                  so it can't give this one to a command either"
             ))),
@@ -1378,6 +1442,45 @@ mod tests {
         assert!(check(Some("b.test")).is_err());
         vault.put_environments(vec![secret(&["https://a.test", "https://b.test"])]);
         assert!(check(Some("b.test")).is_ok());
+    }
+
+    #[test]
+    fn a_secret_goes_only_where_the_request_names_one_of_its_origins_port_and_all() {
+        let vault = Vault::default();
+        let check = |origins: &[&str], target: &str, line: &str, host: &str| {
+            vault.put_environments(vec![VaultSecret {
+                placeholder: placeholder("e", "t"),
+                value: "v".into(),
+                origins: origins.iter().map(|o| o.to_string()).collect(),
+                header: None,
+            }]);
+            let raw = format!("GET {line} HTTP/1.1\r\nHost: {host}\r\nX: {}\r\n\r\n", placeholder("e", "t"));
+            vault.check_environments(raw.as_bytes(), &Target::from_url(target).unwrap(), None)
+        };
+        let (a, odd) = (&["https://a.test"][..], &["http://a.test:8080"][..]);
+        for (origins, target, line, host) in [
+            (a, "https://a.test", "/", "a.test"),
+            (a, "https://a.test", "/", "A.test:443"),
+            (a, "https://a.test", "https://a.test/x", "a.test"),
+            // A Host without a port says nothing of it.
+            (odd, "http://a.test:8080", "/", "a.test"),
+            (odd, "http://a.test:8080", "/", "a.test:8080"),
+            (&["http://[::1]:81"], "http://[::1]:81", "/", "[::1]:81"),
+            (&["https://a.test", "https://a.test:8443"], "https://a.test", "/", "a.test:8443"),
+        ] {
+            check(origins, target, line, host).unwrap_or_else(|e| panic!("{origins:?} {target} {line} {host}: {e}"));
+        }
+        for (origins, target, line, host) in [
+            (a, "https://a.test", "/", "a.test:8443"),
+            (a, "https://a.test", "/", "a.test:80"),
+            (a, "https://a.test", "http://a.test/x", "a.test"),
+            (a, "https://a.test", "https://a.test:8443/x", "a.test"),
+            (odd, "http://a.test:8080", "/", "a.test:80"),
+            (&["https://a.test", "http://a.test:8443"], "https://a.test", "/", "a.test:8443"),
+        ] {
+            let e = check(origins, target, line, host).unwrap_err().to_string();
+            assert!(e.contains("isn't one of this secret's origins"), "{target} {line} {host}: {e}");
+        }
     }
 
     #[test]

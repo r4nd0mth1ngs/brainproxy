@@ -227,7 +227,7 @@ pub(crate) fn split_head_body_lenient(bytes: &[u8]) -> (&[u8], &[u8]) {
 }
 
 pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 fn parse_request_head(head: &[u8]) -> Result<RequestHead> {

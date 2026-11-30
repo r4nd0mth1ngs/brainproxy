@@ -550,7 +550,7 @@ async fn reload(ctx: &Arc<Ctx>) {
             return Ok(None);
         }
         let scope: Scope = store.setting(SCOPE_KEY)?;
-        let rules: Vec<Rule> = store.setting(RULES_KEY)?;
+        let mut rules: Vec<Rule> = store.setting(RULES_KEY)?;
         let intercept: InterceptSettings = store.setting(INTERCEPT_KEY)?;
         // Live access-control testing skips the paths saved now.
         // A bad value keeps the previous skip paths; the other settings still reload.
@@ -563,7 +563,16 @@ async fn reload(ctx: &Arc<Ctx>) {
         }
         // The environment in use, as it is now: its variables go in the rules below, and its
         // secrets in the vault, which fills in their placeholders.
-        let environment = store.rules_environment(None)?;
+        let environment = match store.rules_environment(None) {
+            Ok(environment) => environment,
+            // The other settings still reload. A rule with variables is left out, never applied
+            // without them.
+            Err(e) => {
+                eprintln!("brainproxy: rules with variables not applied: {e}");
+                rules.retain(|r| !crate::environment::has_names(&r.replace));
+                None
+            }
+        };
         // Connection options and platform credentials go to the guard every client shares.
         if let Some(g) = &c.guard {
             store.environments_fill_vault(&g.vault)?;

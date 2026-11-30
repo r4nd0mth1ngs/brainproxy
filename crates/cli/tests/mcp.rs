@@ -2020,6 +2020,9 @@ fn an_agent_sends_with_its_own_environment_and_a_secret_the_server_offers() {
         json!({"name": "history_note", "arguments": {"id": 1, "text": "«auth::env:person:key»"}}),
     );
     assert!(r["result"]["isError"] == true && r.to_string().contains("an agent can use only"), "{r}");
+    // In a flag's value too.
+    let (err, env) = m.call("rules_add", json!({"location": "request-header", "comment": format!("[\"{escaped}\"]")}));
+    assert!(err && env["error"]["message"].as_str().unwrap().contains("an agent can use only"), "{env}");
     ok(&mut m, "replay_tabs_save", json!({"append": true, "stdin": tab("«auth::env:agent:key»")}));
     let sql = "SELECT count(*) FROM history WHERE req_headers LIKE '%«auth::env:person:key»%'";
     ok(&mut m, "query", json!({"sql": sql}));
