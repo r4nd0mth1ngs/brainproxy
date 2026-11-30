@@ -259,7 +259,12 @@ Some arguments need a person, so a command run for a tool call (the server sets
   not replace or clear the ones they keep (a prompt injected through target content could
   otherwise wipe them). The app adds tabs saved this way to the open ones; it doesn't save
   over them. A tab's `options` can't hold `noStore` (refused for everyone, not only through
-  MCP), so a prepared tab never makes the person's send go unrecorded. `replay_tabs_list` can return a large set; `summary` leaves the requests out and
+  MCP), so a prepared tab never makes the person's send go unrecorded. Nor can a tab an agent
+  adds set `options.environment` (`invalid_input`; the tabs already saved keep theirs): the app
+  sends a tab with its environment when a person presses Send, so a person's secret (a stored
+  one, or one read from a variable that isn't `BRAINPROXY_SECRET_*`) would be filled into a
+  request the agent wrote, and a target that echoes it would show it to the agent. A person
+  picks the environment in the tab; an agent sends with its own `send` and `environment`. `replay_tabs_list` can return a large set; `summary` leaves the requests out and
   `index` returns one tab, so a set over `--max-output` can be read a tab at a time. It
   returns requests as stored, live cookies or tokens typed into a tab included.
 - `history_filters_save` without `append`, with a name already saved, or past 150 filters in

@@ -75,7 +75,7 @@ pub enum TabsCmd {
         (with --append, among the tabs given). Text is stored as given, auth placeholders included: write \
         «auth:...» placeholders rather than live cookies or tokens. Responses are never stored. At most 500 tabs \
         and 16 MB. An empty list leaves no tabs. Through MCP only --append is allowed, so an agent can't remove \
-        a person's tabs. Nothing is sent: Replay sends a tab when someone presses Send.")]
+        a person's tabs, and a tab it adds can't set options.environment. Nothing is sent: Replay sends a tab when someone presses Send.")]
     Save {
         /// Add the tabs after the saved ones instead of replacing them.
         #[arg(long)]
@@ -284,6 +284,26 @@ pub fn replay(project: &Path, cmd: ReplayCmd, out: &Out) -> Result<(), Error> {
             let mut input = Vec::new();
             std::io::stdin().take(MAX_BYTES as u64 + 1).read_to_end(&mut input)?;
             let mut set = parse(&input)?;
+            // The app sends a tab with its environment when a person presses Send, in the
+            // person's process: a person's stored secrets (or any variable's) would then go into
+            // a request the agent wrote, where a target that echoes it shows it to the agent. Only
+            // the tabs given are checked; the person's own, kept by --append, aren't the agent's.
+            if crate::mcp::in_tool_call() {
+                if let Some((i, t)) = set
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, t)| t.options.as_ref().is_some_and(|o| o.environment.is_some()))
+                {
+                    return Err(Error::InvalidInput(format!(
+                        "Replay tab {i} ({:?}): through MCP a tab is saved without options.environment, as a \
+                         person's environment may hold their secrets and the tab is sent from their app; a \
+                         person picks the environment when they open it, and an agent sends with its own \
+                         `send --environment`",
+                        t.title
+                    )));
+                }
+            }
             for t in &mut set.tabs {
                 if t.id.is_none() {
                     t.id = Some(new_id()?);

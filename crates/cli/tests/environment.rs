@@ -1663,3 +1663,29 @@ fn replay_tabs_keep_the_name_of_their_environment() {
     // Both are kept, as the app keeps them: a tab that sends as typed doesn't use it.
     assert_eq!(save(json!({"environment": "a", "verbatim": true})).code, 0);
 }
+
+/// A tab's environment is used when a person presses Send in the app, so an agent's tab naming
+/// one would have the person's secrets filled into a request the agent wrote.
+#[test]
+fn an_agent_adds_replay_tabs_without_an_environment() {
+    let env = Env::new("agent-tabs");
+    let tabs = |options: Value| {
+        json!({"tabs": [{"title": "t", "request": "GET /?q={{token}} HTTP/1.1\n\n", "options": options}]}).to_string()
+    };
+    // The person's own tab keeps its environment, and the agent adds beside it.
+    env.ok_as(&[], &["replay", "tabs", "save"], Some(tabs(json!({"environment": "staging"})).as_bytes()));
+    let append = ["replay", "tabs", "save", "--append"];
+    let e = env.refused(&[AGENT], &append, Some(tabs(json!({"environment": "staging"})).as_bytes()));
+    assert!(e.starts_with("invalid_input") && e.contains("options.environment"), "{e}");
+    let mixed = json!({"tabs": [
+        {"title": "plain", "request": "GET / HTTP/1.1\n\n"},
+        {"title": "env", "request": "GET / HTTP/1.1\n\n", "options": {"environment": "theirs"}}
+    ]});
+    assert!(env.refused(&[AGENT], &append, Some(mixed.to_string().as_bytes())).contains("Replay tab 1"));
+    assert_eq!(env.ok(&["replay", "tabs", "list"])["count"], 1, "nothing of a refused set is saved");
+    let added = env.ok_as(&[AGENT], &append, Some(tabs(json!({"http2": true})).as_bytes()));
+    assert_eq!(added["count"], 2);
+    let saved = env.ok(&["replay", "tabs", "list"]);
+    assert_eq!(saved["tabs"][0]["options"], json!({"environment": "staging"}));
+    assert_eq!(saved["tabs"][1]["options"], json!({"http2": true}));
+}

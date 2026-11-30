@@ -702,7 +702,8 @@ Edit a raw request and send it as often as you like, in separate tabs.
   (more than 500 tabs or 16 MB), the app says so and the tabs stay open; *Save as…* keeps
   the temporary engagement open, and switching project asks first. From the command
   line or an agent: `replay tabs list` and `replay tabs save`, so an agent can prepare tabs
-  for you to send (through MCP it can only add tabs, never replace or clear yours). Each tab
+  for you to send (through MCP it can only add tabs, never replace or clear yours, and a tab it
+  adds can't name an environment, which would fill in your secrets when you send it). Each tab
   has an `id` that stays the same while it is kept, so the app tells an edit from a new tab.
   While Replay is shown the app checks the saved set every 2 seconds (and when it saves, or
   its window comes back to the front) and merges it with its open tabs by id: a tab added
@@ -1776,7 +1777,9 @@ as a profile's password can be. Anyone with the file can read it. A value is nev
   puts it in history and output (a fuzz run's *Extract* too). Reports and HAR files mask it there (from 6 characters
   up, like other known secrets), but only values that can be read when they are made. They can't mask an old value, a
   removed variable's, or one from an environment variable that isn't set then: make them where it is
-  set, or give the value with `--mask`. `--header` makes being sent back less likely.
+  set, or give the value with `--mask`. A secret read from an environment variable is masked
+  by the value in the environment of the process that exports: run `report` or `history export`
+  from a shell where the variable is set. `--header` makes being sent back less likely.
 - **An agent stays within your limits.** When a secret variable you set reads an environment variable, a
   variable an agent sets that reads the same one (its name in any case) can use only origins you gave, with your
   `--header` where you gave one. That is checked when the agent sets it and each time it would be used, so limits you
