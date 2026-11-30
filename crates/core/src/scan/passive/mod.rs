@@ -765,6 +765,7 @@ mod tests {
 
     #[test]
     fn a_long_body_is_cut_for_a_script_and_bytes_come_as_base64() {
+        let _long = crate::sandbox::tests::LongCalls::hold();
         let (settings, dirs) = only_scripts(&[(
             "body",
             "function check(x) {
