@@ -20,8 +20,10 @@ import {
   setArgs,
   shownEnvironment,
   variableProblem,
+  nextLatest,
   type Environment,
   type Environments as All,
+  type Latest,
   type Note,
   type Variable,
   type VariableDraft,
@@ -115,8 +117,8 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   const draft = edit?.draft;
   const [busy, setBusy] = useState(false);
   // Kept only until the list has it: a list read before the change was made doesn't.
-  const [latest, setLatest] = useState<Environment | null>(null);
-  useEffect(() => setLatest((l) => (l && find(all, l.name) ? null : l)), [all]);
+  const [latest, setLatest] = useState<Latest | null>(null);
+  useEffect(() => setLatest((l) => nextLatest(l, all)), [all]);
   const environment = shownEnvironment(all, chosen, latest);
   // Focus leaves with what had it (a field when the edit ends, a button that is now disabled),
   // and without it Escape wouldn't reach the dialog. A question asked over it has focus itself.
@@ -135,7 +137,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
     setBusy(true);
     const done = await exec<{ environment?: Environment; host_warning?: string }>(args, { env });
     setBusy(false);
-    if (done?.environment) setLatest(done.environment);
+    if (done?.environment) setLatest({ environment: done.environment, missed: 0 });
     refresh();
     if (done?.host_warning) app.toast(done.host_warning, "error");
     return done !== undefined;
@@ -202,7 +204,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
             Remove…
           </button>
           <span className="sep" />
-          <input className="input" aria-label="Environment name" placeholder="name, such as staging" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="input" aria-label="Environment name" disabled={busy} placeholder="name, such as staging" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn" disabled={busy || !!nameProblem} title={nameProblem ?? undefined} onClick={create}>
             New
           </button>
@@ -247,7 +249,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
           </div>
         )}
         {draft ? (
-          <VariableFields draft={draft} set={set} />
+          <VariableFields draft={draft} set={set} disabled={busy} />
         ) : (
           environment &&
           !environment.problem && (
@@ -278,22 +280,23 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   );
 }
 
-function VariableFields({ draft, set }: { draft: VariableDraft; set: (patch: Partial<VariableDraft>) => void }) {
+/** The variable being edited. `disabled` while it is saved: what is typed then wouldn't be. */
+function VariableFields({ draft, set, disabled }: { draft: VariableDraft; set: (patch: Partial<VariableDraft>) => void; disabled: boolean }) {
   const secret = draft.kind !== "value";
   return (
     <>
       <div className="toolbar rule-dialog-row">
-        <input className="input mono" aria-label="Variable name" placeholder="name" spellCheck={false} autoFocus value={draft.name} onChange={(e) => set({ name: e.target.value })} />
-        <select className="input" aria-label="Kind of variable" value={draft.kind} onChange={(e) => set({ kind: e.target.value as VariableDraft["kind"] })}>
+        <input disabled={disabled} className="input mono" aria-label="Variable name" placeholder="name" spellCheck={false} autoFocus value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+        <select disabled={disabled} className="input" aria-label="Kind of variable" value={draft.kind} onChange={(e) => set({ kind: e.target.value as VariableDraft["kind"] })}>
           <option value="value">Value</option>
           <option value="env">Secret, from an environment variable</option>
           <option value="stored">Secret, stored in the project</option>
         </select>
         {draft.kind === "value" && (
-          <input className="input grow mono" aria-label="Value" placeholder="value" spellCheck={false} value={draft.value} onChange={(e) => set({ value: e.target.value })} />
+          <input disabled={disabled} className="input grow mono" aria-label="Value" placeholder="value" spellCheck={false} value={draft.value} onChange={(e) => set({ value: e.target.value })} />
         )}
         {draft.kind === "env" && (
-          <input
+          <input disabled={disabled}
             className="input grow mono"
             aria-label="Environment variable"
             placeholder="BRAINPROXY_SECRET_TOKEN"
@@ -304,7 +307,7 @@ function VariableFields({ draft, set }: { draft: VariableDraft; set: (patch: Par
           />
         )}
         {draft.kind === "stored" && (
-          <input
+          <input disabled={disabled}
             className="input grow"
             type="password"
             autoComplete="off"
@@ -317,7 +320,7 @@ function VariableFields({ draft, set }: { draft: VariableDraft; set: (patch: Par
       </div>
       {secret && (
         <div className="toolbar rule-dialog-row">
-          <input
+          <input disabled={disabled}
             className="input grow mono"
             aria-label="Origins the secret may be sent to"
             placeholder="sent only to, such as https://app.example.com"
@@ -326,7 +329,7 @@ function VariableFields({ draft, set }: { draft: VariableDraft; set: (patch: Par
             value={draft.origins}
             onChange={(e) => set({ origins: e.target.value })}
           />
-          <input
+          <input disabled={disabled}
             className="input mono"
             aria-label="Header the secret goes in"
             placeholder="only in this header (any)"

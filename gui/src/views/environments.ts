@@ -48,9 +48,25 @@ export const find = (all: Environments | null, name: string): Environment | unde
  * The environment the dialog shows: the one chosen, or the first while none is. `latest` is what
  * the last change answered, for one the list doesn't have yet (just made, or renamed).
  */
-export function shownEnvironment(all: Environments | null, chosen: string, latest: Environment | null): Environment | undefined {
+export function shownEnvironment(all: Environments | null, chosen: string, latest: Latest | null): Environment | undefined {
   if (!chosen) return all?.environments[0];
-  return find(all, chosen) ?? (latest?.name === chosen ? latest : undefined);
+  return find(all, chosen) ?? (latest?.environment.name === chosen ? latest.environment : undefined);
+}
+
+/** What the last change answered, and how many lists read since then haven't had it. */
+export interface Latest {
+  environment: Environment;
+  missed: number;
+}
+
+/**
+ * `latest` once the list is read again: gone when the list has it. A list read while the change
+ * was being made may not have it yet; the one read after it would, unless it was renamed or
+ * removed elsewhere meanwhile, so after two it is gone either way.
+ */
+export function nextLatest(latest: Latest | null, all: Environments | null): Latest | null {
+  if (!latest || !all || find(all, latest.environment.name)) return all ? null : latest;
+  return latest.missed >= 1 ? null : { ...latest, missed: latest.missed + 1 };
 }
 
 /** How an environment is listed: one that can't be read, or that an agent changed last, says so. */

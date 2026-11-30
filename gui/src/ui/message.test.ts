@@ -34,4 +34,5 @@ test("an empty Host is filled in from the target, and only in the head", () => {
   assert.equal(fillHost("GET / HTTP/1.1\r\nHost:\r\n\r\nHost: \n", "a.test"), "GET / HTTP/1.1\r\nHost: a.test\r\n\r\nHost: \n");
   assert.equal(fillHost("POST / HTTP/1.1\nHost: b.test\n\nHost: \n", "a.test"), "POST / HTTP/1.1\nHost: b.test\n\nHost: \n");
   assert.equal(fillHost("GET / HTTP/1.1\nHost:", "a.test"), "GET / HTTP/1.1\nHost: a.test");
+  for (const target of ["https://a.test?x=1", "a.test#top", "http://a.test/p?q"]) assert.equal(fillHost("GET / HTTP/1.1\nHost:\n\n", target), "GET / HTTP/1.1\nHost: a.test\n\n", target);
 });

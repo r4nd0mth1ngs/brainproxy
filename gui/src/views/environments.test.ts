@@ -21,6 +21,7 @@ import {
   targetToSend,
   VALUE_ENV,
   variableProblem,
+  nextLatest,
   type Environment,
   type Environments,
   type Variable,
@@ -138,9 +139,16 @@ test("the dialog shows the one chosen, or nothing once it is gone", () => {
   assert.equal(shownEnvironment(null, "", null), undefined);
   // Just made or renamed: what the change answered, until the list has it.
   const made = { ...staging, name: "made" };
-  assert.equal(shownEnvironment(two, "made", made), made);
-  assert.equal(shownEnvironment(two, "", made)?.name, "a");
-  assert.equal(shownEnvironment(two, "staging", { ...staging, variables: [] }), staging);
+  const latest = { environment: made, missed: 0 };
+  assert.equal(shownEnvironment(two, "made", latest), made);
+  assert.equal(shownEnvironment(two, "", latest)?.name, "a");
+  assert.equal(shownEnvironment(two, "staging", { environment: { ...staging, variables: [] }, missed: 0 }), staging);
+  // Until the list has it, or two lists didn't (it went elsewhere meanwhile).
+  assert.equal(nextLatest(latest, { environments: [made], in_use: null }), null);
+  assert.deepEqual(nextLatest(latest, two), { environment: made, missed: 1 });
+  assert.equal(nextLatest({ environment: made, missed: 1 }, two), null);
+  assert.equal(nextLatest(latest, null), latest);
+  assert.equal(nextLatest(null, two), null);
 });
 
 test("a secret needs a source and somewhere to go", () => {
