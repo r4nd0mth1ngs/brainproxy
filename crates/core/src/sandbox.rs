@@ -762,6 +762,16 @@ pub(crate) struct Worker {
 /// time is limited over its whole life ([`WORKER_CPU`]), and it never gives memory back.
 const WORKER_LIFE: Duration = Duration::from_secs(30);
 
+/// The time limit a call runs under: [`CALL_LIMIT`]. Only a unit test of this crate can have another
+/// (`tests::LongCalls`): nothing else is compiled to choose one.
+fn call_limit() -> Duration {
+    #[cfg(test)]
+    if tests::LONG_CALLS.get() {
+        return tests::LONG_CALL_LIMIT;
+    }
+    CALL_LIMIT
+}
+
 impl Worker {
     /// Starts a process for `script`, whose function is the one `kind` names. Fails when the
     /// script can't be read as one: it doesn't parse, throws as it loads, or has no such function.
@@ -860,12 +870,13 @@ impl Worker {
             serde_json::to_vec(&Call { cx, items }).map_err(|_| stopped("what it works on couldn't be handed over"))?;
         line.push(b'\n');
         self.to_child.send(line).map_err(|_| stopped(NO_RESULT))?;
-        let deadline = Instant::now() + CALL_LIMIT;
+        let limit = call_limit();
+        let deadline = Instant::now() + limit;
         let mut out = Vec::with_capacity(count.min(1024));
         let mut size = 0;
         for _ in 0..count {
-            let wait_for = if each { CALL_LIMIT } else { deadline.saturating_duration_since(Instant::now()) };
-            let (answer, len) = self.answer(wait_for, CALL_LIMIT)?;
+            let wait_for = if each { limit } else { deadline.saturating_duration_since(Instant::now()) };
+            let (answer, len) = self.answer(wait_for, limit)?;
             size += len;
             if size as u64 > most {
                 return Err(over_size());
@@ -903,6 +914,52 @@ pub(crate) mod tests {
         if std::env::var_os("BRAINPROXY_TEST_SCRIPT_CHILD").is_some() {
             std::process::exit(child_main());
         }
+    }
+
+    /// Under [`WORKER_CPU`], so a call that never returns still ends at the clock.
+    pub(crate) const LONG_CALL_LIMIT: Duration = Duration::from_secs(60);
+
+    thread_local! {
+        /// Whether this thread holds a [`LongCalls`].
+        pub(crate) static LONG_CALLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Gives the calls this thread makes [`LONG_CALL_LIMIT`] instead of [`CALL_LIMIT`] while it
+    /// is held. For a test of what a large call is handed or gives back, never one of the limit:
+    /// a debug build's interpreter needs up to a second of CPU time for one (its `JSON.parse`
+    /// runs the whole JavaScript parser and compiler), and on a busy machine that takes longer
+    /// than [`CALL_LIMIT`]. Dropped when the test ends, also when it fails: with
+    /// `--test-threads=1` the next test runs on the same thread.
+    #[must_use]
+    pub(crate) struct LongCalls(());
+
+    impl LongCalls {
+        pub(crate) fn hold() -> LongCalls {
+            LONG_CALLS.set(true);
+            LongCalls(())
+        }
+    }
+
+    impl Drop for LongCalls {
+        fn drop(&mut self) {
+            LONG_CALLS.set(false);
+        }
+    }
+
+    #[test]
+    fn only_the_thread_holding_long_calls_has_them_and_only_while_it_does() {
+        assert_eq!(call_limit(), Duration::from_secs(2));
+        let held = LongCalls::hold();
+        assert_eq!(call_limit(), LONG_CALL_LIMIT);
+        assert_eq!(std::thread::spawn(call_limit).join().unwrap(), CALL_LIMIT);
+        drop(held);
+        assert_eq!(call_limit(), CALL_LIMIT);
+        let failed = std::panic::catch_unwind(|| {
+            let _long = LongCalls::hold();
+            panic!("a test that fails while it holds them");
+        });
+        assert!(failed.is_err());
+        assert_eq!(call_limit(), CALL_LIMIT);
     }
 
     /// Whether the process of this thread's last run is still there.

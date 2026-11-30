@@ -3085,6 +3085,7 @@ mod tests {
 
     #[test]
     fn a_pattern_that_matches_everywhere_is_refused_before_it_is_gathered() {
+        let _long = crate::sandbox::tests::LongCalls::hold();
         let (r, dir) = scripted(1, RuleLocation::ResponseBody, ".", "function replace(m) { return null; }");
         let set = RuleSet::compile(&[r]).unwrap();
         let respond = |n: usize| {
@@ -3297,6 +3298,7 @@ mod tests {
 
     #[test]
     fn a_request_script_may_give_back_what_it_was_given_changed() {
+        let _long = crate::sandbox::tests::LongCalls::hold();
         let (hook, dir) = request_rule_of(
             1,
             "function request(req) {
