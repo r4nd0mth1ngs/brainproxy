@@ -2050,8 +2050,8 @@ function scan(unit) {
   move or add an auth placeholder (`«auth:…»`): each stays in the field, cookie or header the
   base request has it in (and its place among those of one name), and one in the body goes to no other path (give a body of your own
   to send the request elsewhere). A body, its own or the base request's, has to be one the
-  checks below can read, once unchunked and decompressed: in an encoding that keeps ASCII as
-  it is, such as UTF-8. Each request is checked as built, whatever it
+  checks below can read: not compressed, and in an encoding that keeps ASCII as it is, such
+  as UTF-8. With a compressed base request, give a body of your own. Each request is checked as built, whatever it
   was built from (a payload at a header's insertion point too): its Host and framing must be
   the base request's, it must be one request that servers read alike, and it may name no host
   the base request doesn't. All of a round's requests are checked before any is sent, and a

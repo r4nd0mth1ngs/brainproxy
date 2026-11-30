@@ -599,9 +599,18 @@ impl Cx {
         // As for the targets the ported rules attack. Out of scope, the client refuses it
         // before anything is sent.
         use crate::apiimport::api::{missing_opt_in, DEFAULT_METHODS};
-        let opt_in = missing_opt_in(req.as_bytes(), DEFAULT_METHODS, &self.shared.check_methods).or_else(|| {
-            self.script.then(|| script::needs_opt_in(req.as_bytes(), &self.shared.check_methods)).flatten()
-        });
+        let opt_in = if self.script {
+            // A script's request is read in more ways, off the async threads: it can be large.
+            // One that couldn't be read isn't sent.
+            let (bytes, included) = (req.as_bytes().to_vec(), self.shared.check_methods.clone());
+            tokio::task::spawn_blocking(move || {
+                missing_opt_in(&bytes, DEFAULT_METHODS, &included).or_else(|| script::needs_opt_in(&bytes, &included))
+            })
+            .await
+            .map_err(|_| Error::InvalidInput("a script check's request couldn't be checked".into()))?
+        } else {
+            missing_opt_in(req.as_bytes(), DEFAULT_METHODS, &self.shared.check_methods)
+        };
         if let Some(opt_in) = opt_in.filter(|_| self.tool == Tool::Checks && !out_of_scope) {
             self.shared.check_skipped_methods.fetch_add(1, Ordering::Relaxed);
             return Err(Error::InvalidInput(format!(

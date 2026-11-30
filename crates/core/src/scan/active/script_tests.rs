@@ -456,7 +456,7 @@ fn a_method_or_mutation_is_seen_however_the_body_is_written() {
 /// in name none the scope doesn't list, however they are spelled or come to be there.
 #[test]
 fn a_forwarding_header_names_no_foreign_host_in_an_agents_scan() {
-    let base = "GET / HTTP/1.1\r\nHost: a.test\r\nX-Forwarded-Server: old.test\r\n\r\n";
+    let base = "GET / HTTP/1.1\r\nHost: a.test\r\n\r\n";
     let strict = |v: &Value| read_at(base, None, v, true).map(drop);
     for (name, value) in [
         ("X-Forwarded-Host", "evil.test"),
@@ -478,7 +478,6 @@ fn a_forwarding_header_names_no_foreign_host_in_an_agents_scan() {
         ("X-Forwarded-Host", "A.test:80"),
         ("Forwarded", "for=evil.test;proto=https;host=a.test"),
         ("X-Forwarded-For", "evil.test"),
-        ("X-Forwarded-Server", "old.test"),
     ] {
         let v = json!({"headers": {name: value}});
         strict(&v).unwrap_or_else(|e| panic!("{name}: {value}: {e}"));
@@ -486,6 +485,14 @@ fn a_forwarding_header_names_no_foreign_host_in_an_agents_scan() {
     let opts = PointOptions { headers: vec!["X-Forwarded-Host".into()], ..Default::default() };
     let point = points::points(base.as_bytes(), &opts).remove(0);
     assert!(read_at(base, Some(&point), &json!({"payload": "evil.test"}), true).is_err());
+    // One the base request names stays while none of them changes, and is checked once one does.
+    let named = "GET / HTTP/1.1\r\nHost: a.test\r\nX-Forwarded-Server: old.test\r\n\r\n";
+    for (header, value, sent) in
+        [("X-A", "1", true), ("X-Forwarded-Server", "old.test", true), ("X-Host", "a.test", false)]
+    {
+        let v = json!({"headers": {header: value}});
+        assert_eq!(read_at(named, None, &v, true).is_ok(), sent, "{header}: {value}");
+    }
 }
 
 #[test]
@@ -580,15 +587,16 @@ fn an_encoded_body_of_the_base_request_hides_no_method() {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(b"_method=DELETE").unwrap();
     let gz = request(&format!("{form}Content-Encoding: gzip\r\n"), &gz.finish().unwrap());
-    // It can be read, so it is sent once DELETE is opted in to.
-    let built = read(&gz).unwrap().request;
-    assert_eq!(needs_opt_in(&built, &[]).as_deref(), Some("DELETE"));
-    assert_eq!(needs_opt_in(&built, &["DELETE".into()]), None);
     let chunked = b"POST / HTTP/1.1\r\nHost: a.test\r\nTransfer-Encoding: chunked\r\n\r\n\
                     4\r\n_met\r\na\r\nhod=DELETE\r\n0\r\n\r\n";
     assert_eq!(needs_opt_in(chunked, &[]).as_deref(), Some("DELETE"));
     let utf16: Vec<u8> = "_method=DELETE".encode_utf16().flat_map(u16::to_le_bytes).collect();
     for base in [
+        gz.clone(),
+        // However often it is said to be compressed, and however that is spelled.
+        request(&format!("{form}Content-Encoding: identity\r\nContent-Encoding: deflate\r\n"), b"abc"),
+        request(&format!("{form}Content_Encoding: deflate\r\n"), b"abc"),
+        b"POST / HTTP/1.1\r\nHost: a.test\r\nTransfer-Encoding: gzip, chunked\r\n\r\n1\r\na\r\n0\r\n\r\n".to_vec(),
         request(form, &utf16),
         request("Content-Type: text/plain; charset=utf-16\r\n", b"a"),
         request(&format!("{form}Content-Encoding: compress\r\n"), b"abc"),
@@ -600,7 +608,17 @@ fn an_encoded_body_of_the_base_request_hides_no_method() {
     let undecodable = request("Content-Encoding: compress\r\n", b"abc");
     assert_eq!(needs_opt_in(&undecodable, &["PUT".into()]).as_deref(), Some("ALL"));
     assert_eq!(needs_opt_in(&undecodable, &["all".into()]), None);
-    // Ordinary ones pass: an uploaded file, and an encoding that keeps ASCII.
+    // A body of the script's own takes its place.
+    let own = read_request(&json!({"body": "a=1"}), &gz, None, &site).unwrap().request;
+    let own = String::from_utf8(own).unwrap();
+    assert!(!own.contains("Content-Encoding") && own.ends_with("\r\n\r\na=1"), "{own}");
+    // Ordinary ones pass: an uploaded file, whatever it holds, and an encoding that keeps ASCII.
+    let part = "Content-Disposition: form-data; name=\"f\"\r\n";
+    let body = format!("--charset123\r\n{part}\r\nx\r\nContent-Type: text/html; charset=utf-16\r\n--charset123--\r\n");
+    read(&request("Content-Type: multipart/form-data; boundary=charset123\r\n", body.as_bytes())).unwrap();
+    let body = format!("--b\r\n{part}Content-Type: text/plain; charset=utf-16\r\n\r\nx\r\n--b--\r\n");
+    assert!(read(&request("Content-Type: multipart/form-data; boundary=b\r\n", body.as_bytes())).is_err());
+    read(&request("Content-Encoding: identity\r\n", b"a=1")).unwrap();
     let upload = b"--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\
                    Content-Type: application/octet-stream\r\n\r\n\x00\xff<meta charset=utf-16>\r\n--b--\r\n";
     read(&request("Content-Type: multipart/form-data; boundary=b\r\n", upload)).unwrap();
@@ -638,6 +656,29 @@ fn a_foreign_host_beside_the_sites_own_cant_be_left_alone() {
     assert!(strict(json!({"headers": {"X-Forwarded-Host": "evil.test"}})).unwrap_err().contains("--host-header-test"));
     strict(json!({"headers": {"X-A": "1"}})).unwrap();
     strict(json!({"headers": {"X-Forwarded-Host": "a.test"}})).unwrap();
+    // Of two names as well: taking out the one it goes by leaves the other.
+    let base = "GET / HTTP/1.1\r\nHost: a.test\r\nX-Forwarded-Host: evil.test\r\nX_Host: a.test\r\n\r\n";
+    let strict = |v: Value| read_at(base, None, &v, true).map(drop);
+    for v in [json!({"headers": {"X_Host": null}}), json!({"headers": {"X_Host": "A.test"}})] {
+        assert!(strict(v.clone()).unwrap_err().contains("--host-header-test"), "{v}");
+    }
+    strict(json!({"headers": {"X-A": "1"}})).unwrap();
+    strict(json!({"headers": {"X-Forwarded-Host": null}})).unwrap();
+}
+
+/// Thousands of parts of one name, each with a placeholder, are compared in a moment.
+#[test]
+fn many_placeholders_of_one_name_are_compared_quickly() {
+    let body = vec!["k=\u{ab}auth:p:password\u{bb}"; 20_000].join("&");
+    let base = format!(
+        "POST /a HTTP/1.1\r\nHost: a.test\r\nContent-Type: application/x-www-form-urlencoded\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let head = RawRequest::from_bytes(base.clone().into_bytes()).head().unwrap();
+    let started = Instant::now();
+    assert!(!moves_placeholder(base.as_bytes(), &head, base.as_bytes(), &head));
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
 #[test]
@@ -647,5 +688,8 @@ fn what_was_tested_ignores_the_query_and_nothing_else() {
     assert_eq!(key("http://a.test/x;t=1?q=1").len(), 16);
     assert_ne!(key("http://a.test/x;t=1"), key("http://a.test/x;t=2"));
     assert_ne!(key("http://a.test/x;t=1"), key("http://a.test/x"));
+    assert_ne!(key("http://a.test/x#one"), key("http://a.test/x#two"));
+    assert_eq!(key("http://a.test/x?q=1#one"), key("http://a.test/x?q=2#one"));
+    assert_ne!(key("http://a.test/x#a?b"), key("http://a.test/x#a?c"));
     assert_ne!(key("http://a.test/x"), tested_key("b", "GET", "http://a.test/x", "query:q"));
 }

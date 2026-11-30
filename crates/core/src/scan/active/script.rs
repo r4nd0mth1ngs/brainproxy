@@ -23,7 +23,7 @@
 //! ([`ScriptRun::tested`]). So neither a script that failed nor one that looked elsewhere makes
 //! an earlier finding look fixed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -124,7 +124,9 @@ impl ActiveScript {
 /// Not a finding's own identity, which leaves out path parameters too: `/a;tenant=1` is tested
 /// apart from `/a;tenant=2`.
 pub fn tested_key(name: &str, method: &str, url: &str, param: &str) -> String {
-    let url = url.split(['?', '#']).next().unwrap_or_default();
+    // The fragment stays, as it does in a finding's own identity.
+    let (path, fragment) = url.find('#').map_or((url, ""), |at| url.split_at(at));
+    let url = format!("{}{fragment}", path.split('?').next().unwrap_or_default());
     let key = json!([name, method, url, param]).to_string();
     crate::fetch::sha256_hex(key.as_bytes()).chars().take(16).collect()
 }
@@ -499,14 +501,20 @@ impl ScriptRule {
                     step.requests.len()
                 )));
             }
-            let site =
-                Site { target: cx.target(), opts: cx.shared.client.options(), strict_hosts: cx.shared.strict_hosts };
-            let requests = step
-                .requests
-                .iter()
-                .map(|r| read_request(r, cx.base_request(), cx.point.as_ref(), &site))
-                .collect::<Result<Vec<Built>, String>>()
-                .map_err(Ended::Failed)?;
+            // Off the async threads too: a base request can be large.
+            let (base_request, point, shared) = (cx.base.clone(), cx.point.clone(), cx.shared.clone());
+            let wanted = step.requests;
+            let built = tokio::task::spawn_blocking(move || {
+                let site = Site {
+                    target: &base_request.target,
+                    opts: shared.client.options(),
+                    strict_hosts: shared.strict_hosts,
+                };
+                wanted.iter().map(|r| read_request(r, &base_request.request, point.as_ref(), &site)).collect()
+            });
+            let built: Result<Vec<Built>, String> =
+                built.await.map_err(|_| Ended::Failed("its requests couldn't be checked".into()))?;
+            let requests = built.map_err(Ended::Failed)?;
             self.findings(cx, &step.findings, &answers).map_err(Ended::Failed)?;
             if self.trial == Some(Trial::Preview) {
                 self.tally().log.requests.extend(requests.iter().map(|r| preview(&r.request)));
@@ -897,7 +905,11 @@ fn read_request(v: &Value, base: &[u8], point: Option<&InsertionPoint>, site: &S
     check_built(&request, base, given.is_none(), site)?;
     let head = RawRequest::from_bytes(request.clone()).head().map_err(|_| "its request can't be read")?;
     if unreadable(&request, &head) {
-        return Err("its request's body is in an encoding that can't be checked: use UTF-8 text".into());
+        return Err(
+            "its request's body is compressed or in an encoding that can't be checked: give one of its own, as \
+                    UTF-8 text"
+                .into(),
+        );
     }
     Ok(Built { request, attack: payload.to_string() })
 }
@@ -1051,11 +1063,19 @@ fn check_built(request: &[u8], base: &[u8], reframed: bool, site: &Site) -> Resu
 /// with which of the parts of its name it is and how many there are: one application takes the
 /// first of them and another the last, so neither may change.
 fn hold(out: &mut Vec<(String, String)>, kind: &str, parts: &[(String, String)]) {
-    for (i, (name, text)) in parts.iter().enumerate() {
+    // Counted once: there may be thousands of one name.
+    let mut total: HashMap<&str, usize> = HashMap::new();
+    for (name, _) in parts {
+        *total.entry(name).or_default() += 1;
+    }
+    let mut before: HashMap<&str, usize> = HashMap::new();
+    for (name, text) in parts {
+        let seen = before.entry(name).or_default();
         if text.contains(MARK) || name.contains(MARK) {
-            let named = |parts: &[(String, String)]| parts.iter().filter(|(n, _)| n == name).count();
-            out.push((format!("{kind} {name} {}/{}", named(&parts[..i]), named(parts)), text.clone()));
+            let of = total.get(name.as_str()).copied().unwrap_or_default();
+            out.push((format!("{kind} {name} {seen}/{of}"), text.clone()));
         }
+        *seen += 1;
     }
 }
 
@@ -1114,18 +1134,22 @@ fn held(request: &[u8], head: &RequestHead) -> Vec<(String, String)> {
 /// Whether a request moves or adds an auth placeholder: each has to be where the base request
 /// has it, no more often, and one in the body goes to no other path.
 fn moves_placeholder(request: &[u8], now: &RequestHead, base: &[u8], was: &RequestHead) -> bool {
-    let mut had = held(base, was);
     let has = held(request, now);
     let path = |head: &RequestHead| head.target.split('?').next().unwrap_or_default().to_string();
-    let elsewhere = path(now) != path(was) && has.iter().any(|(place, _)| place.starts_with("body "));
-    elsewhere
-        || has.iter().any(|one| match had.iter().position(|h| h == one) {
-            Some(i) => {
-                had.swap_remove(i);
-                false
-            }
-            None => true,
-        })
+    if path(now) != path(was) && has.iter().any(|(place, _)| place.starts_with("body ")) {
+        return true;
+    }
+    let mut had: HashMap<(String, String), usize> = HashMap::new();
+    for one in held(base, was) {
+        *had.entry(one).or_default() += 1;
+    }
+    has.iter().any(|one| match had.get_mut(one) {
+        Some(left) if *left > 0 => {
+            *left -= 1;
+            false
+        }
+        _ => true,
+    })
 }
 
 /// The headers rule 100010 (Host header injection) names a made-up host in: an application may
@@ -1133,20 +1157,22 @@ fn moves_placeholder(request: &[u8], now: &RequestHead, base: &[u8], was: &Reque
 const FORWARDED: &[&str] =
     &["x-forwarded-host", "x-host", "x-forwarded-server", "x-original-host", "x-http-host-override", "forwarded"];
 
-/// A host that isn't the target's and isn't in the scope, which `request` names in one of those
-/// headers and the base request doesn't. Through MCP, without `--host-header-test`, such a
-/// request isn't sent, as rule 100010 isn't run.
+/// A host that isn't the target's and isn't in the scope, named in one of those headers of a
+/// request that has any of them other than as the base request does. Through MCP, without
+/// `--host-header-test`, such a request isn't sent, as rule 100010 isn't run.
 fn forwards_to(now: &RequestHead, was: &RequestHead, target: &Target, opts: &SendOptions) -> Option<String> {
-    // As a whole: of two, taking one out can leave a foreign one as what the application reads.
-    let values = |head: &RequestHead, name: &str| -> Vec<String> {
-        head.headers.iter().filter(|(n, _)| read_as(n) == name).map(|(_, v)| v.clone()).collect()
+    // As a whole, whatever their names: an application goes by one of them, so changing or
+    // taking out any can leave a foreign host in another as the one it reads.
+    let all = |head: &RequestHead| -> Vec<(String, String)> {
+        let read = head.headers.iter().map(|(name, value)| (read_as(name), value.clone()));
+        read.filter(|(name, _)| FORWARDED.contains(&name.as_str())).collect()
     };
+    let now = all(now);
+    if now == all(was) {
+        return None;
+    }
     let mut named: Vec<String> = Vec::new();
-    for (name, value) in &now.headers {
-        let read = read_as(name);
-        if !FORWARDED.contains(&read.as_str()) || values(now, &read) == values(was, &read) {
-            continue;
-        }
+    for (read, value) in &now {
         for part in value.split([',', ';']) {
             let part = part.trim();
             let host = match (read == "forwarded", part.split_once('=')) {
@@ -1164,16 +1190,30 @@ fn forwards_to(now: &RequestHead, was: &RequestHead, target: &Target, opts: &Sen
         .find(|host| crate::http::client::unlisted_host(opts.guard.as_deref(), host).is_some())
 }
 
-/// The request with its body as the server reads it: unchunked and uncompressed. None when it
-/// can't be decoded.
+/// The request with its body as the server reads it, unchunked. None when it is compressed, or
+/// framed in a way that servers may read differently. It isn't decompressed here: how often
+/// depends on who reads the headers, and a small body can grow to a huge one.
 fn decoded(request: &[u8]) -> Option<Vec<u8>> {
     let raw = RawRequest::from_bytes(request.to_vec());
-    let body = crate::capture::decode_body_fully(&raw.head().ok()?.headers, raw.body())?;
-    let mut plain = raw;
-    for name in ["Transfer-Encoding", "Content-Encoding"] {
-        plain = plain.remove_header(name);
+    if raw.body().is_empty() {
+        return Some(request.to_vec());
     }
-    Some([plain.split().0, &body].concat())
+    let head = raw.head().ok()?;
+    let values = |name: &str| -> Vec<String> {
+        let of_name = head.headers.iter().filter(|(n, _)| read_as(n) == name);
+        of_name.map(|(_, v)| v.trim().to_ascii_lowercase()).collect()
+    };
+    if values("content-encoding").iter().any(|coding| !matches!(coding.as_str(), "" | "identity")) {
+        return None;
+    }
+    match values("transfer-encoding").as_slice() {
+        [] => Some(request.to_vec()),
+        [one] if one == "chunked" => {
+            let body = crate::http::dechunk(raw.body());
+            Some([raw.remove_header("Transfer-Encoding").split().0, &body].concat())
+        }
+        _ => None,
+    }
 }
 
 /// Whether a request's body, the script's or the base request's own, might be read by the
@@ -1192,12 +1232,25 @@ fn unreadable(request: &[u8], head: &RequestHead) -> bool {
         .filter(|(n, _)| read_as(n) == "content-type")
         .map(|(_, v)| v.to_ascii_lowercase())
         .collect();
-    let multipart = types.iter().any(|t| t.contains("multipart"));
-    let mut text = types.join("\n");
-    if multipart {
-        // The parts' own types, not the text of an uploaded page.
-        let body = String::from_utf8_lossy(body).to_ascii_lowercase();
-        body.lines().filter(|line| line.starts_with("content-type")).for_each(|line| text.push_str(line));
+    // The parameter, not any text that has the word in it.
+    let parameter = |value: &str, wanted: &str| -> Option<String> {
+        value.split(';').skip(1).filter_map(|p| p.split_once('=')).find_map(|(name, value)| {
+            let name = name.trim().trim_end_matches('*');
+            (name == wanted).then(|| value.trim().trim_matches(['"', '\'']).to_string())
+        })
+    };
+    let mut charsets: Vec<String> = types.iter().filter_map(|t| parameter(t, "charset")).collect();
+    if types.iter().any(|t| t.contains("multipart")) {
+        // The parts' own headers, not what is in an uploaded file. Without a boundary to tell
+        // them by, every line that could be one.
+        let body = String::from_utf8_lossy(body).to_ascii_lowercase().replace("\r\n", "\n");
+        let boundary = types.iter().find_map(|t| parameter(t, "boundary")).filter(|b| !b.is_empty());
+        let heads: Vec<&str> = match &boundary {
+            Some(b) => body.split(&format!("--{b}")).filter_map(|part| part.split("\n\n").next()).collect(),
+            None => vec![&body],
+        };
+        let lines = heads.iter().flat_map(|head| head.lines()).filter(|line| line.starts_with("content-type"));
+        charsets.extend(lines.filter_map(|line| parameter(line, "charset")));
     }
     // Those that keep ASCII as it is, so a name or a word written in it reads the same.
     let known = [
@@ -1219,10 +1272,7 @@ fn unreadable(request: &[u8], head: &RequestHead) -> bool {
         "euc-kr",
         "koi8-",
     ];
-    let charset = text.split("charset").skip(1).any(|rest| {
-        let name = rest.trim_start_matches([' ', '\t', '=', '"', '\'', '*']);
-        !known.iter().any(|k| name.starts_with(k))
-    });
+    let charset = charsets.iter().any(|name| !known.iter().any(|k| name.starts_with(k)));
     let bom =
         body.starts_with(&[0xff, 0xfe]) || body.starts_with(&[0xfe, 0xff]) || body.starts_with(&[0, 0, 0xfe, 0xff]);
     // UTF-16 and UTF-32 need no BOM for a JSON parser to find them.
