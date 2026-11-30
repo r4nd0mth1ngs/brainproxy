@@ -10,6 +10,7 @@ import {
   ofKind,
   passiveNote,
   pinFor,
+  previewOf,
   scanScriptArgs,
   scriptAddArgs,
   scriptErrorNote,
@@ -23,6 +24,7 @@ import {
   withName,
   type ActiveTest,
   type Kind,
+  type Per,
   type ScriptCheck,
   type ScriptRun,
 } from "./scriptChecks.ts";
@@ -114,8 +116,7 @@ test("an active test sends only when asked to", () => {
 const activeTest: ActiveTest = { history: 4, sha256: "ab", target: "http://a.test", sent: false, units: 1, requests: [{ method: "GET", target: "/x" }], findings: [], problems: [] };
 
 test("what a test sent, and where, is said before and after", () => {
-  assert.match(sendConfirm(4, null)[1], /^This test sends real requests, built from history #4/);
-  assert.match(sendConfirm(4, activeTest)[1], /sends real requests to http:\/\/a\.test, .* recorded in Traffic/);
+  assert.match(sendConfirm(4, activeTest.target)[1], /sends real requests to http:\/\/a\.test, .* recorded in Traffic/);
   assert.equal(activeTestNote(activeTest), "History #4: nothing was sent; it would first send 1 request to http://a.test.");
   const sent = { ...activeTest, sent: true, requests: [{ method: "GET", target: "/x", status: 200, history_id: 9 }, { method: "PUT", target: "/x", error: "invalid_input" }] };
   assert.equal(activeTestNote(sent), "History #4: 1 request answered by http://a.test, no findings.");
@@ -123,6 +124,16 @@ test("what a test sent, and where, is said before and after", () => {
   assert.match(activeTestNote({ ...activeTest, units: 0, requests: [] }), /no insertion point\.$/);
   assert.deepEqual(sent.requests.map(testRequestLine), ["GET /x → 200 (history #9)", "PUT /x → not answered (invalid_input)"]);
   assert.equal(testRequestLine(activeTest.requests[0]), "GET /x");
+});
+
+test("requests are sent only for exactly what was previewed, so their site is known", () => {
+  const last = { file: "/a.js", history: 4, per: "param" as Per, target: "http://a.test" };
+  assert.equal(previewOf(last, { file: "/a.js", history: 4, per: "param" }), last);
+  assert.equal(previewOf(null, { file: "/a.js", history: 4, per: "param" }), null);
+  assert.equal(previewOf(last, { file: "/b.js", history: 4, per: "param" }), null);
+  assert.equal(previewOf(last, { file: "/a.js", history: 5, per: "param" }), null);
+  assert.equal(previewOf(last, { file: "/a.js", history: null, per: "param" }), null);
+  assert.equal(previewOf(last, { file: "/a.js", history: 4, per: "page" }), null);
 });
 
 test("a script check that can't run says why", () => {

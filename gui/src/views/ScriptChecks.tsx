@@ -18,6 +18,7 @@ import {
   ofKind,
   PER_TEXT,
   pinFor,
+  previewOf,
   scriptAddArgs,
   scriptNameProblem,
   scriptRemoveArgs,
@@ -34,6 +35,7 @@ import {
   type ScriptTest,
   type TestFinding,
   type TestRequest,
+  type TestedAs,
 } from "./scriptChecks.ts";
 
 /** A script file's path; null if cancelled. In a browser (the dev bridge) the path is typed. */
@@ -86,7 +88,7 @@ export function ScriptChecks({ scripts, changed }: { scripts: ScriptCheck[]; cha
                   type="checkbox"
                   checked={s.enabled}
                   aria-label={`${s.name} may run`}
-                  title="Whether a scan that names this check may run it"
+                  title="Whether a scan that names this check may run it: yours, or an AI agent's through MCP"
                   onChange={(e) => toggle(s, e.target.checked)}
                 />
               )}
@@ -202,7 +204,7 @@ function ScriptCheckDialog(p: { kind: Kind; initial: { name: string; file: strin
   const [per, setPer] = useState<Per>(p.initial.scope ?? "param");
   const [busy, setBusy] = useState(false);
   // The last test, of which file: an add of that file is pinned to the text tested.
-  const [tested, setTested] = useState<{ file: string; sha256: string; note: string; findings: TestFinding[]; preview?: ActiveTest; requests: TestRequest[] } | null>(null);
+  const [tested, setTested] = useState<{ file: string; sha256: string; note: string; findings: TestFinding[]; preview?: ActiveTest & TestedAs; requests: TestRequest[] } | null>(null);
   const [error, setError] = useState("");
   const box = useRef<HTMLFormElement>(null);
   useDialogFocus(box);
@@ -210,6 +212,8 @@ function ScriptCheckDialog(p: { kind: Kind; initial: { name: string; file: strin
   const nameProblem = scriptNameProblem(name.trim());
   const id = historyId(row);
   const pin = pinFor(tested, file.trim());
+  // Sending waits for a preview of just this, which says which site the requests go to.
+  const preview = previewOf(tested?.preview ?? null, { file: file.trim(), history: id, per });
 
   const pick = async () => {
     try {
@@ -223,15 +227,13 @@ function ScriptCheckDialog(p: { kind: Kind; initial: { name: string; file: strin
   const test = async (send = false) => {
     const f = file.trim();
     if (!f || id == null) return;
-    // What the last preview showed, if it was of this: where the requests would go.
-    const preview = tested?.file === f && tested.preview?.history === id ? tested.preview : null;
-    if (send && !(await confirm(...sendConfirm(id, preview), "Send requests", "Cancel"))) return;
+    if (send && (!preview || !(await confirm(...sendConfirm(id, preview.target), "Send requests", "Cancel")))) return;
     setBusy(true);
     setError("");
     try {
       if (active) {
         const t = await run<ActiveTest>(activeTestArgs(f, id, per, send));
-        setTested({ file: f, sha256: t.sha256, note: activeTestNote(t), findings: t.findings, preview: t, requests: t.requests });
+        setTested({ file: f, sha256: t.sha256, note: activeTestNote(t), findings: t.findings, preview: { ...t, file: f, per }, requests: t.requests });
       } else {
         const t = await run<ScriptTest>(scriptTestArgs(f, id));
         setTested({ file: f, sha256: t.sha256, note: testNote(t), findings: t.findings, requests: [] });
@@ -289,7 +291,7 @@ function ScriptCheckDialog(p: { kind: Kind; initial: { name: string; file: strin
         <h2 id="script-title">{p.known ? `Script check ${p.initial.name}` : active ? "Add an active script check" : "Add a script check"}</h2>
         {active ? (
           <p id="script-help">
-            A JavaScript file whose <code>scan(unit)</code> says what to send and reads the answers. <b>Scans that name it send those requests:</b>{" "}
+            A JavaScript file whose <code>scan(unit)</code> says what to send and reads the answers. <b>Scans that name it send those requests, an AI agent's through MCP too:</b>{" "}
             brainproxy builds and checks each one and sends it to the scanned site, inside the engagement scope. The script itself runs with no file or
             network access and under limits. The file is pinned by its sha256: if it changes, the check stops until you name it again here.
           </p>
@@ -367,9 +369,9 @@ function ScriptCheckDialog(p: { kind: Kind; initial: { name: string; file: strin
                 <button
                   type="button"
                   className="btn"
-                  disabled={busy || !file.trim() || id == null}
+                  disabled={busy || !preview}
                   onClick={() => test(true)}
-                  title="Run it on that row and send its requests to the row's site, after asking. They are recorded in Traffic; no finding is saved."
+                  title="Preview it first. Run it on that row and send its requests to the row's site, after asking. They are recorded in Traffic; no finding is saved."
                 >
                   Send and test…
                 </button>

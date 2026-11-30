@@ -173,12 +173,26 @@ export const activeTestArgs = (file: string, history: number, per: Per, send: bo
   file,
 ];
 
-/** What is asked before a test sends requests: title and text. `preview` is the same test's, if it ran. */
-export function sendConfirm(history: number, preview: ActiveTest | null): [string, string] {
-  const to = preview ? ` to ${preview.target}` : "";
+/** What a test was of: its file, history row and what it runs once for. */
+export interface TestedAs {
+  file: string;
+  history: number;
+  per: Per;
+}
+
+/**
+ * The last test, when it was of exactly this: only then may its requests be sent, as its
+ * target says which site they go to. Null otherwise: preview it first.
+ */
+export function previewOf<T extends TestedAs>(last: T | null, now: { file: string; history: number | null; per: Per }): T | null {
+  return last && last.file === now.file && last.history === now.history && last.per === now.per ? last : null;
+}
+
+/** What is asked before a test sends requests: title and text. `target` is the site they go to. */
+export function sendConfirm(history: number, target: string): [string, string] {
   return [
     "Send this script's requests?",
-    `This test sends real requests${to}, built from history #${history}: at most 100, inside the engagement scope, recorded in Traffic. Methods other than GET, HEAD, OPTIONS and POST aren't sent. No finding is saved.`,
+    `This test sends real requests to ${target}, built from history #${history}: at most 100, inside the engagement scope, recorded in Traffic. Methods other than GET, HEAD, OPTIONS and POST aren't sent. No finding is saved.`,
   ];
 }
 
