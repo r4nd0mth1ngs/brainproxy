@@ -2,7 +2,7 @@
 // toolbar, and the row that edits them. The flags they map to are in replayOptions.ts.
 
 import { useApp, type RepeaterTab } from "../store";
-import { DEFAULT_OPTIONS, DEFAULT_TIMEOUT, activeLabels, sendsAsTyped, withDefaults, type ReplayOptions, type TabKind } from "./replayOptions";
+import { DEFAULT_OPTIONS, DEFAULT_TIMEOUT, optionLabels, sendsAsTyped, withDefaults, type ReplayOptions, type TabKind } from "./replayOptions";
 
 /** The tab's options, and a setter that keeps them in the tab (so they survive tab switches). */
 export function useSendOptions(tab: RepeaterTab): [ReplayOptions, (patch: Partial<ReplayOptions>) => void] {
@@ -19,7 +19,7 @@ export function OptionsToggle({ options, kind, open, onToggle, controls }: { opt
       <button className="btn small" onClick={onToggle} aria-expanded={open} aria-controls={controls} title={open ? "Hide the send options" : "Show the send options"}>
         Options {open ? "▴" : "▾"}
       </button>
-      {activeLabels(options, kind).map((l) => (
+      {optionLabels(options, kind).map((l) => (
         <span key={l} className="chip" title="Not the default; change it under Options">
           {l}
         </span>
@@ -31,6 +31,8 @@ export function OptionsToggle({ options, kind, open, onToggle, controls }: { opt
 const same = (a: ReplayOptions, b: ReplayOptions) => (Object.keys(a) as (keyof ReplayOptions)[]).every((k) => a[k] === b[k]);
 
 export function OptionsRow({ id, options, set, kind, binary }: { id: string; options: ReplayOptions; set: (patch: Partial<ReplayOptions>) => void; kind: TabKind; binary?: boolean }) {
+  // The environment is chosen in the tab's toolbar, not here.
+  const reset = { ...DEFAULT_OPTIONS, environment: options.environment };
   return (
     <div className="toolbar" id={id} role="group" aria-label="Send options">
       {kind === "http" && (
@@ -87,7 +89,7 @@ export function OptionsRow({ id, options, set, kind, binary }: { id: string; opt
         <input type="checkbox" checked={options.noStore} onChange={(e) => set({ noStore: e.target.checked })} /> Don't record
       </label>
       <span className="grow" />
-      <button className="btn small" disabled={same(options, DEFAULT_OPTIONS)} onClick={() => set(DEFAULT_OPTIONS)}>
+      <button className="btn small" disabled={same(options, reset)} onClick={() => set(reset)}>
         Reset
       </button>
     </div>

@@ -5,6 +5,7 @@
 // With their extensions, so the tests can load these modules.
 import { splitRaw } from "../ui/message.ts";
 import { autoEncodeRequest } from "../ui/urlencode.ts";
+import { find, splitVariables, type Environments } from "./environments.ts";
 
 export interface ReplayOptions {
   /** `--http2`: ALPN h2 for https, prior knowledge for http. */
@@ -29,12 +30,17 @@ export interface ReplayOptions {
   verifyTls: boolean;
   /** `--no-store`: keep the exchange's content out of history (it still gets a row). */
   noStore: boolean;
+  /**
+   * `--environment` (HTTP tabs): whose variables replace {{name}}. Empty: none, and nothing is
+   * replaced. Kept but not used while the tab sends as typed (chosenEnvironment).
+   */
+  environment: string;
 }
 
 /** HTTP tabs offer every option; WebSocket tabs only what `ws send` has. */
 export type TabKind = "http" | "ws";
 
-export const DEFAULT_OPTIONS: ReplayOptions = { http2: false, http3: false, verbatim: false, crlfBody: false, sni: "", timeout: "", verifyTls: false, noStore: false };
+export const DEFAULT_OPTIONS: ReplayOptions = { http2: false, http3: false, verbatim: false, crlfBody: false, sni: "", timeout: "", verifyTls: false, noStore: false, environment: "" };
 
 /** The CLI's default `--timeout` for both `send` and `ws send`. */
 export const DEFAULT_TIMEOUT = 30;
@@ -53,6 +59,11 @@ export function withDefaults(o: Partial<ReplayOptions> | undefined): ReplayOptio
 export function sendsAsTyped(o: Partial<ReplayOptions> | undefined): boolean {
   const f = withDefaults(o);
   return f.verbatim && !f.http2 && !f.http3;
+}
+
+/** The environment whose variables an HTTP tab's send uses: none ("") when it sends as typed. */
+export function chosenEnvironment(o: Partial<ReplayOptions> | undefined): string {
+  return sendsAsTyped(o) ? "" : withDefaults(o).environment;
 }
 
 /**
@@ -149,6 +160,7 @@ export interface SavedOptions {
   sni?: string;
   timeout?: number;
   verifyTls?: true;
+  environment?: string;
 }
 
 /**
@@ -168,6 +180,7 @@ export function savedOptions(o: Partial<ReplayOptions> | undefined, kind: TabKin
   const t = timeoutSeconds(f);
   if (typeof t === "number") out.timeout = t;
   if (f.verifyTls) out.verifyTls = true;
+  if (kind === "http" && f.environment) out.environment = f.environment;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -183,6 +196,7 @@ export function optionsFromSaved(v: unknown, kind: TabKind): Partial<ReplayOptio
   if (typeof s.sni === "string" && validServerName(s.sni)) out.sni = s.sni;
   if (typeof s.timeout === "number" && s.timeout > 0 && s.timeout <= MAX_TIMEOUT) out.timeout = String(s.timeout);
   if (s.verifyTls === true) out.verifyTls = true;
+  if (kind === "http" && typeof s.environment === "string" && s.environment) out.environment = s.environment;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -198,6 +212,7 @@ export function optionArgs(o: Partial<ReplayOptions> | undefined, kind: TabKind)
   if (typeof t === "number") args.push(`--timeout=${t}`);
   if (f.verifyTls) args.push("--verify-tls");
   if (f.noStore) args.push("--no-store");
+  if (kind === "http" && chosenEnvironment(f)) args.push(`--environment=${chosenEnvironment(f)}`);
   return args;
 }
 
@@ -218,8 +233,14 @@ export function curlOptions(o: Partial<ReplayOptions> | undefined): { http2: boo
   return { http2: f.http2, http3: f.http3, insecure: !f.verifyTls, asTyped: sendsAsTyped(f), sni: f.sni.trim(), ...(typeof t === "number" ? { timeout: t } : {}) };
 }
 
-/** Short labels for the options that aren't the default, shown on the tab. */
+/** What a send used that isn't the default: its options, and the environment it was sent with. */
 export function activeLabels(o: Partial<ReplayOptions> | undefined, kind: TabKind): string[] {
+  const environment = kind === "http" && chosenEnvironment(o);
+  return [...optionLabels(o, kind), ...(environment ? [`environment ${environment}`] : [])];
+}
+
+/** Short labels for the options that aren't the default, shown on the tab beside its environment. */
+export function optionLabels(o: Partial<ReplayOptions> | undefined, kind: TabKind): string[] {
   const f = withDefaults(o);
   const out: string[] = [];
   if (kind === "http" && f.http2) out.push("HTTP/2");
@@ -255,11 +276,17 @@ export function crlfBody(raw: string): string {
  * breaks are written as CRLF here (the editor holds only \n there) and auto URL-encode is
  * skipped. Otherwise the CLI turns the head's line breaks into CRLF and fixes Content-Length.
  * Either way the body is as the editor holds it (an unedited one keeps its bytes), unless
- * "CRLF body" is on.
+ * "CRLF body" is on. With an environment chosen, the names it replaces aren't encoded
+ * (`environments` says which those are): the CLI wouldn't find them.
  */
-export function requestToSend(raw: string, o: { binary?: boolean; autoEncode: boolean; options?: Partial<ReplayOptions> }): { text: string; encoded: number } {
+export function requestToSend(
+  raw: string,
+  o: { binary?: boolean; autoEncode: boolean; options?: Partial<ReplayOptions>; environments?: Environments | null },
+): { text: string; encoded: number } {
   const f = withDefaults(o.options);
-  const out = sendsAsTyped(f) ? { text: crlfHead(raw), encoded: 0 } : o.autoEncode ? autoEncodeRequest(raw) : { text: raw, encoded: 0 };
+  const name = chosenEnvironment(f);
+  const split = name ? (text: string) => splitVariables(text, find(o.environments ?? null, name)) : undefined;
+  const out = sendsAsTyped(f) ? { text: crlfHead(raw), encoded: 0 } : o.autoEncode ? autoEncodeRequest(raw, split) : { text: raw, encoded: 0 };
   if (f.crlfBody && !o.binary) out.text = crlfBody(out.text);
   return out;
 }

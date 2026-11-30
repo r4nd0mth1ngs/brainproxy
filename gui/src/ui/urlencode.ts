@@ -54,26 +54,32 @@ export function decode(s: string, plus = false): string {
 /**
  * Applies encodeLoose to a raw request's target (request line) and, for
  * application/x-www-form-urlencoded bodies, to the body. Returns the request to send and
- * how many characters were encoded.
+ * how many characters were encoded. `parts` gives the parts of a text, and which are kept as
+ * they are: an environment's variables ({{name}}), which are replaced after this.
  */
-export function autoEncodeRequest(raw: string): { text: string; encoded: number } {
+export function autoEncodeRequest(raw: string, parts?: (text: string) => { text: string; keep: boolean }[]): { text: string; encoded: number } {
   const text = raw.replace(/\r\n/g, "\n");
   const split = text.indexOf("\n\n");
   const head = split < 0 ? text : text.slice(0, split);
   let body = split < 0 ? "" : text.slice(split + 2);
   const lines = head.split("\n");
   let encoded = 0;
+  const encode = (s: string): string =>
+    (parts ? parts(s) : [{ text: s, keep: false }])
+      .map((part) => {
+        if (part.keep) return part.text;
+        const [out, n] = encodeCounted(part.text);
+        encoded += n;
+        return out;
+      })
+      .join("");
 
   const m = /^(\S+)(\s+)(.+?)(\s+HTTP\/[\d.]+)?$/.exec(lines[0] ?? "");
   if (m) {
-    const [target, n] = encodeCounted(m[3]);
-    encoded += n;
-    lines[0] = m[1] + m[2] + target + (m[4] ?? "");
+    lines[0] = m[1] + m[2] + encode(m[3]) + (m[4] ?? "");
   }
   if (lines.some((l) => /^content-type:\s*application\/x-www-form-urlencoded/i.test(l)) && body) {
-    const [enc, n] = encodeCounted(body);
-    body = enc;
-    encoded += n;
+    body = encode(body);
   }
   return { text: lines.join("\n") + (split < 0 ? "" : "\n\n" + body), encoded };
 }
