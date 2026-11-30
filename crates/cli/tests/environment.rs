@@ -1513,6 +1513,9 @@ fn an_environment_that_cant_be_read_stops_only_what_uses_it() {
         "{}",
         text.all
     );
+    // A report can't know what to mask, and says what to do.
+    let report = env.refused(&[], &["report", "markdown"], None);
+    assert!(report.contains("what to mask isn't known; remove it") && !report.contains("S3CRET"), "{report}");
     env.refused(&[AGENT], &["environment", "remove", "staging"], None);
     assert!(env.refused(&[], &["environment", "remove", "gone"], None).starts_with("not_found:"));
     assert_eq!(env.ok(&["environment", "remove", "staging"])["in_use"], Value::Null);

@@ -1081,9 +1081,7 @@ impl Server {
         // A command that only reads (a `query` for the rows that hold one, say) keeps nothing.
         let Hints(read_only, ..) = hints(&command);
         if !read_only {
-            // A flag's value is after its `=`, and may be JSON of its own.
-            let values = argv.iter().filter_map(|a| a.strip_prefix('-')?.split_once('=')).map(|(_, v)| v.as_bytes());
-            let given = argv.iter().map(String::as_bytes).chain(values).chain(stdin.as_deref());
+            let given = argv.iter().map(String::as_bytes).chain(flag_values(&argv)).chain(stdin.as_deref());
             let held: Vec<&[u8]> =
                 given.filter(|text| !brainproxy_core::environment::given_placeholders(text).is_empty()).collect();
             // The project is opened only for a call that has one.
@@ -1487,6 +1485,12 @@ fn value_type(a: &Arg) -> &'static str {
     }
 }
 
+/// The values of the flags in `argv`, written `--flag=value` or `-f=value` as [`argv`] writes
+/// them: each may be JSON of its own, which is read apart from the flag's name.
+fn flag_values(argv: &[String]) -> impl Iterator<Item = &[u8]> {
+    argv.iter().filter_map(|a| a.strip_prefix('-')?.split_once('=')).map(|(_, v)| v.as_bytes())
+}
+
 /// Builds the command line for a tool call: `path... --flag=value ... -- positionals...`.
 /// `--flag=value` and the `--` separator keep values that start with '-' as values.
 fn argv(path: &[String], cmd: &Command, args: &Map<String, Value>) -> Result<Vec<String>, String> {
@@ -1569,6 +1573,13 @@ fn scalar(a: &Arg, v: &Value) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_flags_value_is_read_after_its_equals_sign_long_or_short() {
+        let argv: Vec<String> = ["send", "--header=[\"x\"]", "-s=v=1", "--", "a=b"].map(String::from).into();
+        let values: Vec<&[u8]> = super::flag_values(&argv).collect();
+        assert_eq!(values, [&b"[\"x\"]"[..], b"v=1"]);
+    }
+
     use super::*;
 
     fn cmd() -> Command {

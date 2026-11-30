@@ -874,7 +874,7 @@ impl Store {
     /// why (its `problem`) and no variables, so it can be seen and removed.
     pub fn environments_shown(&self) -> Result<Vec<Value>> {
         let in_use = self.environment_in_use()?;
-        let shown = |((name, _, origin, updated), e): (Row, Result<Environment>)| {
+        let shown = |((name, origin, updated), e): (Meta, Result<Environment>)| {
             let in_use = in_use.as_ref() == Some(&name);
             match e {
                 Ok(e) => e.shown(in_use),
@@ -1114,7 +1114,13 @@ impl Store {
     /// Every secret value the environments hold or name, for a report to mask wherever it
     /// quotes them (nothing here is sent or shown, so an agent's report masks them all too).
     pub fn environment_secret_values(&self) -> Result<Vec<String>> {
-        let secrets = self.environments()?.into_iter().flat_map(|e| e.variables).filter_map(|v| match v.value {
+        let all = self.environments().map_err(|e| {
+            Error::InvalidInput(format!(
+                "{}: what to mask isn't known; remove it (environment remove), or make this without redaction",
+                unreadable(&e)
+            ))
+        })?;
+        let secrets = all.into_iter().flat_map(|e| e.variables).filter_map(|v| match v.value {
             Source::Secret(s) => s.from.resolve().ok(),
             Source::Value(_) => None,
         });
@@ -1200,18 +1206,22 @@ fn from_row((name, variables, origin, updated): Row) -> Result<Environment> {
     Ok(Environment { name, variables, origin, updated })
 }
 
+/// An environment's name, origin and when it changed: what is listed of one that can't be read.
+type Meta = (String, Option<String>, String);
+
 /// Every environment's row, and the environment or why it can't be read, with the agents'
 /// secrets that aren't within a person's limits marked.
-fn load(conn: &rusqlite::Connection) -> Result<Vec<(Row, Result<Environment>)>> {
+fn load(conn: &rusqlite::Connection) -> Result<Vec<(Meta, Result<Environment>)>> {
     let mut stmt = conn.prepare("SELECT name, variables, origin, updated FROM environments ORDER BY name")?;
     let rows = stmt.query_map([], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut all: Vec<_> = rows.into_iter().map(|row| (row.clone(), from_row(row))).collect();
+    let meta = |(name, _, origin, updated): &Row| (name.clone(), origin.clone(), updated.clone());
+    let mut all: Vec<_> = rows.into_iter().map(|row| (meta(&row), from_row(row))).collect();
     let limits = limits_of(&all);
     all.iter_mut().flat_map(|(_, e)| e).for_each(|e| limits.mark(&mut e.variables));
     Ok(all)
 }
 
-fn limits_of(all: &[(Row, Result<Environment>)]) -> Limits {
+fn limits_of(all: &[(Meta, Result<Environment>)]) -> Limits {
     let mut limits = Limits { unknown: all.iter().any(|(_, e)| e.is_err()), ..Default::default() };
     all.iter().flat_map(|(_, e)| e).for_each(|e| limits.add(&e.variables));
     limits
