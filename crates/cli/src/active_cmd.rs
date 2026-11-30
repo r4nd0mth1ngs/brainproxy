@@ -139,8 +139,8 @@ pub struct ActiveArgs {
     /// Active script checks to run as well (`scan script add --active`): their names
     /// (comma-separated), `all` for every one that is switched on, or `none` (not --policy's
     /// either). They send requests a script describes, built, checked and sent as the rules'
-    /// are. The result's `scripts` says what each did, or why it was skipped. Refused through
-    /// MCP, where a policy's don't run either.
+    /// are. The result's `scripts` says what each did, or why it was skipped. Through MCP too:
+    /// a person adds them and switches them on.
     #[arg(long, value_delimiter = ',', value_name = "NAMES")]
     scripts: Vec<String>,
     /// Only checks with any of these tags (comma-separated), e.g. cve,exposure.
@@ -735,6 +735,13 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
             ..Default::default()
         })?;
         let mut v = json!(summary);
+        // Only a job's scan can be compared with.
+        if args.job_id.is_some() {
+            let tested: Vec<&String> = summary.scripts.iter().flat_map(|s| &s.tested).collect();
+            if !tested.is_empty() {
+                v[SCRIPTS_TESTED] = json!(tested);
+            }
+        }
         v["inject_names"] = json!(names);
         if let Some(p) = &policy_shown {
             v["policy"] = p.clone();
@@ -836,23 +843,27 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
     Ok(())
 }
 
+/// Where a job's result keeps what its covered script checks tested, for comparisons with it;
+/// not shown with the job.
+pub(crate) const SCRIPTS_TESTED: &str = "scripts_tested";
+
 /// The active script checks this scan is to run: --scripts' (an unknown name is an error, as
 /// an unknown rule id is), else the policy's. What keeps one from running is said in the
-/// result. An agent's scan names none, and the policy's are skipped in it.
+/// result, also for a name the policy has too, whose script is gone.
 fn script_names(project: &Path, args: &ActiveArgs, policy: Option<&Policy>) -> Result<Vec<String>, Error> {
     let names = match &args.scripts[..] {
         [] => return Ok(policy.map(|p| p.scripts.clone()).unwrap_or_default()),
         [none] if none == "none" => return Ok(Vec::new()),
         names => names,
     };
-    crate::mcp::check_script("--scripts")?;
     let known: ScriptSettings = Store::open(project)?.setting(script::SETTINGS_KEY)?;
     if let [all] = names {
         if all == "all" {
             return Ok(known.scripts.iter().filter(|s| s.enabled).map(|s| s.check.name.clone()).collect());
         }
     }
-    match names.iter().find(|n| !known.scripts.iter().any(|s| &&s.check.name == n)) {
+    let policys = policy.map(|p| &p.scripts[..]).unwrap_or_default();
+    match names.iter().find(|n| !known.scripts.iter().any(|s| &&s.check.name == n) && !policys.contains(n)) {
         Some(unknown) => Err(Error::NotFound(format!("active script check {unknown}"))),
         None => Ok(names.to_vec()),
     }

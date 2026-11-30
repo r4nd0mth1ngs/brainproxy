@@ -76,7 +76,7 @@ pub struct PolicyFlags {
     rule_threshold: Vec<String>,
     /// The active script checks the policy runs (comma-separated names, or `none`), in place of
     /// those it had; they send requests, and run only while switched on. Through MCP a policy
-    /// with script checks isn't saved, and one a person saved is used without them.
+    /// with script checks isn't saved; one a person saved runs them in an agent's scan too.
     #[arg(long, value_delimiter = ',', value_name = "NAMES")]
     scripts: Vec<String>,
     /// Drop these rules' own settings, so they take the policy's (applied before the flags above).
@@ -307,10 +307,16 @@ pub fn policy(project: &Path, cmd: PolicyCmd, out: &Out) -> Result<(), Error> {
             // A person would run what an agent put there, so it can't be put there.
             if !p.scripts.is_empty() {
                 crate::mcp::check_script("a policy with script checks (--scripts none leaves them out)")?;
-                // Those it had stay though one was removed since: a scan says it is skipped.
+                // Those it had stay though one was removed since: a scan says it is skipped. The
+                // app saves the whole policy as JSON, whatever was changed in it.
                 if flags.sets_scripts() {
+                    let had = store.scan_policies()?.remove(name.trim()).map(|p| p.scripts).unwrap_or_default();
                     let known: ScriptSettings = store.setting(script::SETTINGS_KEY)?;
-                    if let Some(gone) = p.scripts.iter().find(|n| !known.scripts.iter().any(|s| &&s.check.name == n)) {
+                    if let Some(gone) = p
+                        .scripts
+                        .iter()
+                        .find(|n| !had.contains(n) && !known.scripts.iter().any(|s| &&s.check.name == n))
+                    {
                         return Err(Error::NotFound(format!("active script check {gone}")));
                     }
                 }

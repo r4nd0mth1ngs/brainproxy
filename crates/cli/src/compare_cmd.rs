@@ -2,6 +2,7 @@
 //! gate CI runs on them. The logic is in `brainproxy_core::scan::compare`; the desktop app's
 //! compare view calls this command.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use brainproxy_core::scan::compare::{self, Item, ScanScope};
@@ -259,7 +260,7 @@ pub(crate) fn scan_baseline(
             ScanScope { origins: Some(vec![]), ..Default::default() }
         }
     };
-    scope.scripts = covered_scripts(&job);
+    (scope.scripts, scope.tested) = covered_scripts(&job);
     scope.start = job["time"].as_str().unwrap_or_default().to_string();
     scope.end = job["finished_time"].as_str().map(str::to_string);
     let shown = json!({"kind": "scan", "job": id, "state": state, "scope": scope});
@@ -294,17 +295,20 @@ fn with_policy(scope: &mut ScanScope, applied: &Value, id: i64, warnings: &mut V
     }
 }
 
-/// The active script checks a scan's result says it covered; none of a scan that ended early.
+/// The active script checks a scan's result says it covered, and where it tested them; none
+/// of a scan that ended early.
 /// The result says whether it did: it is stored, and read for the scan's observations, before
 /// the job's state says the scan is over.
-fn covered_scripts(job: &Value) -> Vec<String> {
+fn covered_scripts(job: &Value) -> (Vec<String>, HashSet<String>) {
     let result = &job["result"];
     let early = result["stopped"] == true || result["timed_out"] == true || result["crawl"]["timed_out"] == true;
     if early || matches!(job["state"].as_str(), Some("failed" | "stopped")) {
-        return Vec::new();
+        return Default::default();
     }
     let runs = result["scripts"].as_array().into_iter().flatten();
-    runs.filter(|r| r["covered"] == true).filter_map(|r| Some(r["name"].as_str()?.to_string())).collect()
+    let names = runs.filter(|r| r["covered"] == true).filter_map(|r| Some(r["name"].as_str()?.to_string())).collect();
+    let tested = result[crate::active_cmd::SCRIPTS_TESTED].as_array().into_iter().flatten();
+    (names, tested.filter_map(|key| Some(key.as_str()?.to_string())).collect())
 }
 
 fn active_scan(store: &Store, id: i64) -> Result<Value, Error> {

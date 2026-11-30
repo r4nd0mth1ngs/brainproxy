@@ -14,29 +14,37 @@
 //!
 //! A script runs only in a scan that names it (`--scripts`, or a policy a person saved) and
 //! only while it is switched on and its file is the one that was added. An agent's scan runs
-//! none: [`Scripts::load`] goes by the process's origin, whatever asked for them.
+//! one as a person's does; adding, changing, testing and switching one on are a person's, and
+//! so is putting one in a policy. In an agent's scan a forwarding header names no host the
+//! scope doesn't list without `--host-header-test`, as rule 100010 doesn't run ([`forwards_to`]).
 //!
-//! What a scan covered is said for each script ([`ScriptRun::covered`]): only one that
-//! finished every unit with nothing failed, refused or unanswered counts, so a script that
-//! failed never makes an earlier finding look fixed.
+//! What a scan covered is kept for each script: only one that finished every unit with nothing
+//! failed, refused or unanswered ([`ScriptRun::covered`]), and then only where it got an answer
+//! ([`ScriptRun::tested`]). So neither a script that failed nor one that looked elsewhere makes
+//! an earlier finding look fixed.
 
-use std::sync::{Mutex, MutexGuard};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::{points, ActiveRule, BoxFuture, Cx, InsertionPoint, PointKind, PointOptions, Response, RuleScope};
-use crate::apiimport::api::DEFAULT_METHODS;
+use crate::apiimport::api::{DEFAULT_METHODS, MUTATION};
+use crate::apiimport::graphql;
+use crate::auth::MARK;
 use crate::error::Error;
 use crate::hooks::{Hook, HookKind, ScriptFinding, ScriptRef};
 use crate::http::request::find;
-use crate::http::{RawRequest, SendOptions, Target};
+use crate::http::{RawRequest, RequestHead, SendOptions, Target};
 use crate::rules::{is_token, only_keys, script_body, script_headers};
 use crate::sandbox::{shown, shown_cut};
+use crate::scan::findings_db::fingerprint;
+use crate::scan::message::url_decode;
 use crate::scan::passive::{body_view, script_alert, ScriptCheck};
 use crate::scan::redact::Redactor;
-use crate::scan::AlertDef;
+use crate::scan::{AlertDef, Message};
 
 /// The project setting that keeps the active script checks. Not the passive ones' setting: a
 /// build from before active scripts would take one for a passive check.
@@ -59,7 +67,11 @@ const MAX_SCAN_TIME: Duration = Duration::from_secs(600);
 const MAX_FINDINGS: usize = 10;
 /// The most of a body a script is handed, so that a full round's answers, however they are
 /// escaped as JSON, stay within what one call may be handed.
-const MAX_BODY: usize = 256 << 10;
+const MAX_BODY: usize = 192 << 10;
+/// The most of an answer's headers it is handed.
+const MAX_HEADERS_VIEW: usize = 32 << 10;
+/// The most of an insertion point's label a finding keeps as its param, as of any param.
+const MAX_PARAM: usize = 200;
 /// The body and request target a script may give, the headers it may set, and its `state`.
 const MAX_GIVEN_BODY: usize = 1 << 20;
 const MAX_TARGET: usize = 16 << 10;
@@ -102,6 +114,13 @@ impl ActiveScript {
     pub fn valid_name(name: &str) -> bool {
         ScriptCheck::valid_name(name) && !["all", "none"].iter().any(|n| name.eq_ignore_ascii_case(n))
     }
+}
+
+/// What a covered script is said to have tested: the method and URL (without its query) of a
+/// request it had sent, and the insertion point it was sent for. A finding of its that is gone
+/// was filed with these same ones. A hash, as there may be thousands.
+pub fn tested_key(name: &str, method: &str, url: &str, param: &str) -> String {
+    fingerprint(&format!("{PREFIX}{name}"), method, url, param).chars().take(16).collect()
 }
 
 /// The active script check that raised a finding with this alert ref
@@ -156,9 +175,13 @@ pub struct ScriptRun {
     pub findings: usize,
     /// The first few different problems.
     pub problems: Vec<Problem>,
-    /// Whether the scan covered what this script looks for: it had something to run on, and
-    /// finished all of it with no problem. Only then can a finding of its be gone.
+    /// Whether it had something to run on, and finished all of it with no problem. Only then
+    /// can a finding of its be gone, and only where it was tested again.
     pub covered: bool,
+    /// Where, as [`tested_key`]s; empty unless `covered`. Not part of the output: there may be
+    /// thousands, and only a background scan's result keeps them.
+    #[serde(skip)]
+    pub tested: BTreeSet<String>,
     /// What a trial did; None in a scan.
     #[serde(skip)]
     pub trial: Option<TrialLog>,
@@ -188,14 +211,18 @@ pub struct Scripts {
     skipped: Vec<ScriptRun>,
 }
 
-const BY_AN_AGENT: &str = "it sends requests a script makes up, so an agent's scan (through MCP) doesn't run it; a \
-                           person does, in the app or a terminal";
+const NOT_A_PERSONS: &str = "it isn't on record that a person added it, so an agent's scan doesn't run it; a person \
+                             adds it again in the app or a terminal";
 
 impl Scripts {
     /// The scripts called `names`. One that is switched off, gone, changed since it was added
     /// or that doesn't load as an active check is skipped, with why, and the scan goes on.
     /// This starts each script, to say now what its first call would.
     pub fn load(settings: &ScriptSettings, names: &[String]) -> Scripts {
+        Self::load_for(settings, names, crate::provenance::origin() == "mcp")
+    }
+
+    fn load_for(settings: &ScriptSettings, names: &[String], by_agent: bool) -> Scripts {
         let mut out = Scripts::default();
         let mut seen = Vec::new();
         for name in names {
@@ -206,10 +233,12 @@ impl Scripts {
             let known = settings.scripts.iter().find(|s| &s.check.name == name);
             let sha256 = known.map(|s| s.check.sha256.clone());
             let loaded = match known {
-                // First, so nothing of a script runs for an agent.
-                _ if crate::provenance::origin() == "mcp" => Err(BY_AN_AGENT.to_string()),
                 None => Err("there is no active script check of that name".to_string()),
                 Some(s) if !s.enabled => Err(format!("it is switched off (`scan enable {}`)", s.id())),
+                // Only a person adds one; an agent's scan takes no entry's word for it.
+                Some(s) if by_agent && !crate::provenance::by_a_person(s.check.origin.as_deref()) => {
+                    Err(NOT_A_PERSONS.to_string())
+                }
                 Some(s) => ScriptRule::load(name, &s.check.script(), s.scope, None),
             };
             match loaded {
@@ -223,7 +252,7 @@ impl Scripts {
     /// A trial of `script`, saved or not, which only a person runs.
     pub fn trial(name: &str, script: &ScriptRef, scope: RuleScope, trial: Trial) -> Result<Scripts, String> {
         if crate::provenance::origin() == "mcp" {
-            return Err(BY_AN_AGENT.to_string());
+            return Err("only a person tests a script, in the app or a terminal".to_string());
         }
         Ok(Scripts { rules: vec![ScriptRule::load(name, script, scope, Some(trial))?], skipped: Vec::new() })
     }
@@ -271,6 +300,7 @@ impl ScriptRun {
             findings: 0,
             problems: Vec::new(),
             covered: false,
+            tested: BTreeSet::new(),
             trial: None,
         }
     }
@@ -281,7 +311,8 @@ impl ScriptRun {
 struct Tally {
     units: usize,
     done: usize,
-    requests: u64,
+    /// Requests taken up for sending, refused ones too: what the limit on them counts.
+    tried: u64,
     refused: u64,
     unanswered: u64,
     findings: usize,
@@ -289,6 +320,7 @@ struct Tally {
     /// Whether anything went wrong, however many problems are listed.
     troubled: bool,
     problems: Vec<Problem>,
+    tested: BTreeSet<String>,
     log: TrialLog,
 }
 
@@ -358,6 +390,7 @@ impl ScriptRule {
     fn result(&self) -> ScriptRun {
         let t = self.tally();
         let clean = !t.troubled && t.done == t.units;
+        let covered = clean && t.units > 0 && self.trial.is_none();
         ScriptRun {
             name: self.name.to_string(),
             sha256: Some(self.sha256.clone()),
@@ -365,12 +398,13 @@ impl ScriptRule {
             reason: None,
             units: t.units,
             units_done: t.done,
-            requests: t.requests,
+            requests: t.tried - t.refused,
             refused: t.refused,
             unanswered: t.unanswered,
             findings: t.findings,
             problems: t.problems.clone(),
-            covered: clean && t.units > 0 && self.trial.is_none(),
+            covered,
+            tested: if covered { t.tested.clone() } else { BTreeSet::new() },
             trial: self.trial.map(|_| t.log.clone()),
         }
     }
@@ -459,11 +493,12 @@ impl ScriptRule {
                     step.requests.len()
                 )));
             }
-            let opts = cx.shared.client.options();
+            let site =
+                Site { target: cx.target(), opts: cx.shared.client.options(), strict_hosts: cx.shared.strict_hosts };
             let requests = step
                 .requests
                 .iter()
-                .map(|r| read_request(r, cx.base_request(), cx.point.as_ref(), cx.target(), opts))
+                .map(|r| read_request(r, cx.base_request(), cx.point.as_ref(), &site))
                 .collect::<Result<Vec<Built>, String>>()
                 .map_err(Ended::Failed)?;
             self.findings(cx, &step.findings, &answers).map_err(Ended::Failed)?;
@@ -501,20 +536,21 @@ impl ScriptRule {
         let most = if self.trial.is_some() { MAX_TRIAL_REQUESTS } else { MAX_SCAN_REQUESTS };
         {
             let mut t = self.tally();
-            if t.requests >= most {
+            if t.tried >= most {
                 let what = if self.trial.is_some() { "a test" } else { "a scan" };
                 return Err(Ended::Failed(format!("it reached the limit of {most} requests in {what}")));
             }
-            t.requests += 1;
+            t.tried += 1;
         }
         let mut view = request_line(&built.request);
         view["index"] = json!(index);
         let result = Box::pin(cx.send(built.request.clone())).await;
         let answer = match result {
             Ok(resp) => {
+                self.tested(cx, &resp);
                 view["status"] = json!(resp.status);
                 view["ms"] = json!(u64::try_from(resp.duration.as_millis()).unwrap_or(u64::MAX));
-                view["headers"] = json!(resp.headers);
+                headers_view(&mut view, &resp.headers);
                 Some(resp)
             }
             Err(_) if cx.stopped() => return Err(Ended::Stopped),
@@ -524,10 +560,7 @@ impl ScriptRule {
                 view["error"] = json!(e.kind());
                 match e {
                     Error::InvalidInput(_) | Error::OutOfScope(_) | Error::Blocked(_) => {
-                        let mut t = self.tally();
-                        t.refused += 1;
-                        t.requests -= 1;
-                        drop(t);
+                        self.tally().refused += 1;
                         self.note(cx, &format!("a request wasn't sent: {e}"));
                     }
                     _ => {
@@ -552,6 +585,14 @@ impl ScriptRule {
             None => view,
         };
         Ok((view, answer))
+    }
+
+    /// Keeps that a request of its was answered, as a finding in that answer would be filed.
+    fn tested(&self, cx: &Cx, resp: &Response) {
+        let raw = RawRequest::from_bytes(resp.request.clone());
+        let msg = Message::from_exchange(0, cx.target(), raw.split().0, b"HTTP/1.1 200 OK\r\n\r\n");
+        let key = tested_key(self.name, &msg.method, &msg.url, &point_param(cx));
+        self.tally().tested.insert(key);
     }
 
     /// Raises what a call found in the answers it was given (or, in a trial, shows it). All of
@@ -593,14 +634,15 @@ impl ScriptRule {
                 return Err(format!("a finding is in exchange {index}, which got no response"));
             };
             let mut finding = ScriptFinding::read(&f)?;
-            if finding.param.is_empty() {
-                finding.param = cx.point.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+            // The point's own name says no more than its label, which also says its kind.
+            if finding.param.is_empty() || cx.point.as_ref().is_some_and(|p| p.name == finding.param) {
+                finding.param = point_param(cx);
             }
             let def = script_alert(PREFIX, "active", self.name, &finding)?;
             let attack = attack.unwrap_or_else(|| {
                 let mut payload = payload.clone();
                 masks.scrub(&mut payload);
-                payload
+                shown_cut(&payload, 4000)
             });
             read.push((resp, def, finding, attack));
         }
@@ -613,7 +655,9 @@ impl ScriptRule {
         }
         for (resp, def, f, attack) in read {
             let by = format!("Active script check {} (sha256 {})", self.name, self.sha256);
-            let info = if f.info.trim().is_empty() { by } else { format!("{}\n\n{by}", f.info) };
+            // Cut so that a finding, whose other info is cut when it is stored, keeps the last line.
+            let said: String = f.info.chars().take(3700).collect();
+            let info = if said.trim().is_empty() { by } else { format!("{said}\n\n{by}") };
             if self.trial.is_some() {
                 self.tally().log.findings.push(json!({
                     "alert_ref": def.alert_ref, "name": f.name, "risk": f.risk.as_str(),
@@ -659,6 +703,25 @@ impl ActiveRule for ScriptRule {
     }
 }
 
+/// What a finding at the unit's insertion point has as its param unless the script gives one.
+fn point_param(cx: &Cx) -> String {
+    cx.point.as_ref().map(|p| p.label().chars().take(MAX_PARAM).collect()).unwrap_or_default()
+}
+
+/// Puts headers in a view as a script reads them, as many as it is handed.
+fn headers_view(view: &mut Value, headers: &[(String, String)]) {
+    let mut size = 0;
+    let kept: Vec<&(String, String)> = headers
+        .iter()
+        .take_while(|(name, value)| {
+            size += name.len() + value.len();
+            size <= MAX_HEADERS_VIEW
+        })
+        .collect();
+    view["headers"] = json!(kept);
+    view["headersTruncated"] = json!(kept.len() < headers.len());
+}
+
 /// What the project knows as secret, for masking it in what a script says: its auth profiles'
 /// stored values as the scan started, and the scan's own session as it is now.
 fn masks(cx: &Cx) -> Redactor {
@@ -686,6 +749,11 @@ fn scrub(masks: &mut Redactor, v: &mut Value) {
 /// the response as the other rules of the scan read it.
 fn base_view(cx: &Cx) -> Value {
     let (msg, resp) = (cx.base(), cx.base_response());
+    let part = |headers: &[(String, String)]| {
+        let mut part = json!({});
+        headers_view(&mut part, headers);
+        part
+    };
     json!({
         "id": msg.history_id,
         "method": msg.method,
@@ -696,8 +764,8 @@ fn base_view(cx: &Cx) -> Value {
         "path": msg.path,
         "query": msg.query,
         "status": resp.status,
-        "request": body_view(json!({ "headers": msg.req_headers }), &msg.req_body, MAX_BODY),
-        "response": body_view(json!({ "headers": resp.headers }), &resp.body, MAX_BODY),
+        "request": body_view(part(&msg.req_headers), &msg.req_body, MAX_BODY),
+        "response": body_view(part(&resp.headers), &resp.body, MAX_BODY),
     })
 }
 
@@ -769,15 +837,17 @@ fn is_fixed(name: &str) -> bool {
     fixed.contains(&name.as_str()) || name.starts_with("proxy-")
 }
 
+/// Where a script's requests go, for checking them.
+struct Site<'a> {
+    target: &'a Target,
+    opts: &'a SendOptions,
+    /// An agent's scan without `--host-header-test`.
+    strict_hosts: bool,
+}
+
 /// The request `v` describes: the base request with a payload at the insertion point, or with
 /// another method, target, headers or body. Built here, and checked as built.
-fn read_request(
-    v: &Value,
-    base: &[u8],
-    point: Option<&InsertionPoint>,
-    target: &Target,
-    opts: &SendOptions,
-) -> Result<Built, String> {
+fn read_request(v: &Value, base: &[u8], point: Option<&InsertionPoint>, site: &Site) -> Result<Built, String> {
     let o = v.as_object().ok_or("a request is an object: { payload }, or changes to the base request")?;
     only_keys(o, "request", &["payload", "method", "target", "headers", "body", "bodyBase64"])?;
     let text = |key: &str| -> Result<Option<&str>, String> {
@@ -815,7 +885,14 @@ fn read_request(
     for (name, value) in &set {
         request = RawRequest::from_bytes(request).set_header(name, value).into_bytes();
     }
-    check_built(&request, base, given.is_none(), target, opts)?;
+    check_built(&request, base, given.is_none(), site)?;
+    let retyped = set.iter().map(|(name, _)| name).chain(&remove).any(|name| read_as(name) == "content-type");
+    if body.is_some() || retyped {
+        let head = RawRequest::from_bytes(request.clone()).head().map_err(|_| "its request can't be read")?;
+        if unreadable(&request, &head) {
+            return Err("its request's body is in an encoding that can't be checked: use UTF-8 text".into());
+        }
+    }
     Ok(Built { request, attack: payload.to_string() })
 }
 
@@ -908,7 +985,7 @@ fn changed(base: &[u8], method: Option<&str>, target: Option<&str>, body: Option
 /// Checks a request as it was built, whatever it was built from (a payload can name a header,
 /// at an insertion point that is a header's name). `reframed`: the framing may differ from
 /// the base request's, having been written afresh.
-fn check_built(request: &[u8], base: &[u8], reframed: bool, target: &Target, opts: &SendOptions) -> Result<(), String> {
+fn check_built(request: &[u8], base: &[u8], reframed: bool, site: &Site) -> Result<(), String> {
     let unreadable = |_| "its request can't be read".to_string();
     let now = RawRequest::from_bytes(request.to_vec()).head().map_err(unreadable)?;
     let was = RawRequest::from_bytes(base.to_vec()).head().map_err(unreadable)?;
@@ -941,63 +1018,239 @@ fn check_built(request: &[u8], base: &[u8], reframed: bool, target: &Target, opt
     }
     // A head servers may read in different ways is refused even when the base request has one;
     // a Host the scope doesn't list, only when it isn't the base request's own.
-    let allowed = opts.foreign_hosts(base, target);
-    if let Some(host) = opts.foreign_hosts(request, target).iter().find(|h| h.starts_with('(') || !allowed.contains(h))
+    let allowed = site.opts.foreign_hosts(base, site.target);
+    if let Some(host) =
+        site.opts.foreign_hosts(request, site.target).iter().find(|h| h.starts_with('(') || !allowed.contains(h))
     {
         return Err(format!("its request names a host other than the target's, or can be misread: {}", shown(host)));
     }
     // What a session or a profile puts on stays where it was recorded: a script moves no
     // credential, and names none of another profile's.
-    if placeholders(request, &now.headers).iter().any(|p| !placeholders(base, &was.headers).contains(p)) {
+    if moves_placeholder(request, &now, base, &was) {
         return Err(
             "its request moves or adds an auth placeholder (\u{ab}auth:...\u{bb}), which only the session does".into(),
         );
     }
+    if let Some(host) = site.strict_hosts.then(|| forwards_to(&now, &was, site.target, site.opts)).flatten() {
+        return Err(format!(
+            "its request names a host the scope doesn't list in a forwarding header ({}); through MCP that needs \
+             --host-header-test",
+            shown_cut(&host, 80)
+        ));
+    }
     Ok(())
 }
 
-/// The auth placeholders in a request, each with where it is: the request line, a header (by
-/// name) or the body.
-fn placeholders(request: &[u8], headers: &[(String, String)]) -> Vec<(String, String)> {
-    let raw = RawRequest::from_bytes(request.to_vec());
-    let (head, body) = raw.split();
-    let line = String::from_utf8_lossy(head.split(|&b| b == b'\n').next().unwrap_or_default()).into_owned();
-    let body = String::from_utf8_lossy(body).into_owned();
-    let mut parts: Vec<(String, &str)> = vec![("line".into(), line.as_str()), ("body".into(), body.as_str())];
-    for (name, value) in headers {
-        parts.push((format!("header {}", name.trim().to_ascii_lowercase()), value.as_str()));
-        parts.push(("a header's name".into(), name.as_str()));
-    }
-    let mut out = Vec::new();
-    for (place, text) in parts {
-        for rest in text.split(crate::auth::MARK).skip(1) {
-            // One that doesn't end isn't filled in; it is compared whole all the same.
-            let name = rest.split('\u{bb}').next().unwrap_or(rest);
-            out.push((place.clone(), name.to_string()));
+/// What holds the auth placeholders in a request, each with the whole of what it is in: a
+/// query parameter, a cookie, a header or a field of the body (the path, or the body itself,
+/// where it isn't in one). A placeholder is filled in wherever it stands, so a password
+/// recorded in one field mustn't turn up in another, which the page may show.
+fn held(request: &[u8], head: &RequestHead) -> Vec<(String, String)> {
+    let marked = |text: &str| text.contains(MARK);
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut hold = |place: &str, text: &str| {
+        if marked(text) || marked(place) {
+            out.push((place.to_string(), text.to_string()));
+        }
+    };
+    let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
+    hold("method", &head.method);
+    hold("version", &head.version);
+    hold("path", path);
+    query.split('&').for_each(|pair| hold("query", pair));
+    for (name, value) in &head.headers {
+        if name.trim().eq_ignore_ascii_case("cookie") {
+            value.split(';').for_each(|item| hold("cookie", item.trim()));
+        } else {
+            hold(&format!("header {}", name.trim().to_ascii_lowercase()), value);
         }
     }
+    let raw = RawRequest::from_bytes(request.to_vec());
+    let body = String::from_utf8_lossy(raw.body()).into_owned();
+    let count = body.matches(MARK).count();
+    if count == 0 {
+        return out;
+    }
+    let form = head.headers.iter().any(|(n, v)| {
+        n.trim().eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().contains("x-www-form-urlencoded")
+    });
+    if form {
+        // As written: a percent-encoded one isn't filled in.
+        body.split('&').for_each(|pair| hold("body", pair));
+        return out;
+    }
+    let opts = PointOptions { query: false, ..Default::default() };
+    let fields: Vec<InsertionPoint> =
+        points::points(request, &opts).into_iter().filter(|f| f.value.contains(MARK)).collect();
+    if fields.iter().map(|f| f.value.matches(MARK).count()).sum::<usize>() == count {
+        fields.iter().for_each(|f| hold(&format!("body {}", f.label()), &f.value));
+    } else {
+        hold("body", &body);
+    }
     out
+}
+
+/// Whether a request moves or adds an auth placeholder: each has to be where the base request
+/// has it, no more often, and one in the body goes to no other path.
+fn moves_placeholder(request: &[u8], now: &RequestHead, base: &[u8], was: &RequestHead) -> bool {
+    let mut had = held(base, was);
+    let has = held(request, now);
+    let path = |head: &RequestHead| head.target.split('?').next().unwrap_or_default().to_string();
+    let elsewhere = path(now) != path(was) && has.iter().any(|(place, _)| place.starts_with("body"));
+    elsewhere
+        || has.iter().any(|one| match had.iter().position(|h| h == one) {
+            Some(i) => {
+                had.swap_remove(i);
+                false
+            }
+            None => true,
+        })
+}
+
+/// The headers rule 100010 (Host header injection) names a made-up host in: an application may
+/// read its own host from them.
+const FORWARDED: &[&str] =
+    &["x-forwarded-host", "x-host", "x-forwarded-server", "x-original-host", "x-http-host-override", "forwarded"];
+
+/// A host that isn't the target's and isn't in the scope, which `request` names in one of those
+/// headers and the base request doesn't. Through MCP, without `--host-header-test`, such a
+/// request isn't sent, as rule 100010 isn't run.
+fn forwards_to(now: &RequestHead, was: &RequestHead, target: &Target, opts: &SendOptions) -> Option<String> {
+    let same = |name: &str, value: &str| was.headers.iter().any(|(n, v)| read_as(n) == read_as(name) && v == value);
+    let mut named: Vec<String> = Vec::new();
+    for (name, value) in &now.headers {
+        let read = read_as(name);
+        if !FORWARDED.contains(&read.as_str()) || same(name, value) {
+            continue;
+        }
+        for part in value.split([',', ';']) {
+            let part = part.trim();
+            let host = match (read == "forwarded", part.split_once('=')) {
+                (true, Some((key, host))) if key.trim().eq_ignore_ascii_case("host") => host,
+                (true, _) => continue,
+                (false, _) => part,
+            };
+            named.push(host.trim().trim_matches('"').to_string());
+        }
+    }
+    let own = |host: &str| host.eq_ignore_ascii_case(&target.host) || host.eq_ignore_ascii_case(&target.host_header());
+    named
+        .into_iter()
+        .filter(|host| !host.is_empty() && !own(host))
+        .find(|host| crate::http::client::unlisted_host(opts.guard.as_deref(), host).is_some())
+}
+
+/// Whether a body of the script's might be read by the server as something other than the
+/// ASCII-based text the checks here read: in another encoding, a method or a mutation in it
+/// would pass unseen.
+fn unreadable(request: &[u8], head: &RequestHead) -> bool {
+    let raw = RawRequest::from_bytes(request.to_vec());
+    let body = raw.body();
+    if body.is_empty() {
+        return false;
+    }
+    let types: Vec<String> = head
+        .headers
+        .iter()
+        .filter(|(n, _)| read_as(n) == "content-type")
+        .map(|(_, v)| v.to_ascii_lowercase())
+        .collect();
+    let multipart = types.iter().any(|t| t.contains("multipart"));
+    let mut text = types.join("\n");
+    if multipart {
+        text.push_str(&String::from_utf8_lossy(body).to_ascii_lowercase());
+    }
+    let known = ["utf-8", "utf8", "us-ascii", "ascii", "iso-8859-", "windows-125", "latin1"];
+    let charset = text.split("charset").skip(1).any(|rest| {
+        let name = rest.trim_start_matches([' ', '\t', '=', '"', '\'', '*']);
+        !known.iter().any(|k| name.starts_with(k))
+    });
+    let bom =
+        body.starts_with(&[0xff, 0xfe]) || body.starts_with(&[0xfe, 0xff]) || body.starts_with(&[0, 0, 0xfe, 0xff]);
+    // UTF-16 and UTF-32 need no BOM for a JSON parser to find them.
+    let texts = ["json", "graphql", "x-www-form-urlencoded", "xml", "text/"];
+    let wide = body.contains(&0) && (types.is_empty() || types.iter().any(|t| texts.iter().any(|k| t.contains(k))));
+    charset || bom || wide
 }
 
 /// The headers and parameters that name the method an application is to act on.
 const OVERRIDES: &[&str] =
     &["x-http-method-override", "x-http-method", "x-method-override", "-method", "-httpmethod", "$httpmethod"];
+/// Methods such a parameter in a multipart body, whose value isn't read, may name.
+const VERBS: &[&str] =
+    &["PUT", "DELETE", "PATCH", "PURGE", "MERGE", "MKCOL", "MOVE", "COPY", "LINK", "UNLINK", "LOCK", "UNLOCK"];
 
-/// A method `request` asks the application to act on in place of its own (a method-override
-/// header, or a `_method` parameter in its query or body) that a scan sends only when opted
-/// in, and `included` doesn't name.
-pub(super) fn overridden_method(request: &[u8], included: &[String]) -> Option<String> {
-    let free = |m: &str| {
-        DEFAULT_METHODS.iter().any(|d| d.eq_ignore_ascii_case(m))
-            || included.iter().any(|i| i.eq_ignore_ascii_case(m) || i.eq_ignore_ascii_case("ALL"))
+/// Whether a parameter names the method to act on, as frameworks read its name: PHP takes
+/// `.`, a space and `[` for `_`, drops leading spaces and stops at a NUL.
+fn names_method(name: &str) -> bool {
+    let name = name.trim_start().split('\0').next().unwrap_or_default();
+    let name = read_as(name).replace(['.', ' ', '['], "-");
+    OVERRIDES.contains(&name.trim_end_matches(']').trim_end_matches('-'))
+}
+
+/// The same request with another Content-Type, to read its body as a server that goes by
+/// something else would.
+fn retyped(request: &[u8], content_type: &str) -> Vec<u8> {
+    RawRequest::from_bytes(request.to_vec()).set_header("Content-Type", content_type).into_bytes()
+}
+
+const FORM: &str = "application/x-www-form-urlencoded";
+const JSON: &str = "application/json";
+
+/// What a script's request needs opting in to with `--include-methods` besides its own method:
+/// one it asks the application to act on in its place (a method-override header, or a
+/// `_method` parameter in its query or body), or MUTATION, for a GraphQL mutation. The body
+/// is read in every way a server might read it, whatever its Content-Type says: a script
+/// chooses that too.
+pub(super) fn needs_opt_in(request: &[u8], included: &[String]) -> Option<String> {
+    let given = |m: &str| included.iter().any(|i| i.eq_ignore_ascii_case(m) || i.eq_ignore_ascii_case("ALL"));
+    let free = |m: &str| given(m) || DEFAULT_METHODS.iter().any(|d| d.eq_ignore_ascii_case(m));
+    let raw = RawRequest::from_bytes(request.to_vec());
+    let head = raw.head().ok()?;
+    let body = String::from_utf8_lossy(raw.body()).into_owned();
+    let mut named: Vec<(String, String)> = head.headers.clone();
+    for form in [head.target.split_once('?').map_or("", |(_, q)| q), &body] {
+        named.extend(form.split(['&', ';', '\n']).map(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (url_decode(name), url_decode(value))
+        }));
+    }
+    let opts = PointOptions::default();
+    for typed in [request.to_vec(), retyped(request, JSON)] {
+        // A JSON value goes by its last key.
+        named.extend(points::points(&typed, &opts).into_iter().map(|p| (p.session_name().to_string(), p.value)));
+    }
+    let clean = |m: &str| {
+        m.trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\0').to_ascii_uppercase()
     };
-    let headers = RawRequest::from_bytes(request.to_vec()).head().map(|h| h.headers).unwrap_or_default();
-    let params = points::points(request, &PointOptions::default());
-    let given = headers.into_iter().chain(params.into_iter().map(|p| (p.name, p.value)));
-    given
-        .filter(|(name, _)| OVERRIDES.contains(&read_as(name).as_str()))
-        .map(|(_, value)| value.trim().to_ascii_uppercase())
-        .find(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_alphabetic()) && !free(m))
+    let method = named
+        .iter()
+        .filter(|(name, _)| names_method(name))
+        .flat_map(|(_, value)| value.split(',').map(clean))
+        .find(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_alphabetic()) && !free(m));
+    if method.is_some() {
+        return method;
+    }
+    // A multipart field's name can be written in more ways than are read above; its value is
+    // any method the body names.
+    static NAME: OnceLock<regex::Regex> = OnceLock::new();
+    let name = NAME.get_or_init(|| {
+        regex::Regex::new(r#"(?i)name\*?\s*=\s*(?:[\w-]+''|"|')?([^";\r\n]+)"#).expect("a static pattern")
+    });
+    if body.to_ascii_lowercase().contains("content-disposition")
+        && name.captures_iter(&body).any(|c| names_method(&url_decode(c[1].trim_matches('\''))))
+    {
+        let verb = body
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .map(str::to_ascii_uppercase)
+            .find(|word| VERBS.contains(&word.as_str()) && !free(word));
+        if verb.is_some() {
+            return verb;
+        }
+    }
+    let mutation = graphql::defines_mutation(&body)
+        || [retyped(request, FORM), retyped(request, JSON)].iter().any(|r| graphql::is_mutation_request(r));
+    (mutation && !given(MUTATION)).then(|| MUTATION.to_string())
 }
 
 #[cfg(test)]

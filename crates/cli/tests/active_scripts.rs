@@ -235,7 +235,7 @@ fn a_script_finds_what_is_there_and_nothing_that_is_not() {
     let f = &found[0];
     assert_eq!(
         [&f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[7], &f[10]],
-        ["active", "active-script:reflected:reflected", "medium", "q", "<bp7>", "<bp7>", "scan", "cli"],
+        ["active", "active-script:reflected:reflected", "medium", "query:q", "<bp7>", "<bp7>", "scan", "cli"],
         "{f}"
     );
     assert!(f[6].as_str().unwrap().starts_with("As it was sent\n\nActive script check reflected (sha256 "), "{f}");
@@ -541,10 +541,74 @@ fn only_a_script_that_finished_lets_its_findings_be_gone() {
     let (id, _) = env.job(&url, "reflected", &["--threshold", "high"]);
     assert_eq!(gone(&id), (0, 0));
 
-    // It finished, and found nothing there any more.
+    // It finished, on something else: another page, another parameter, another kind of input
+    // of the same name, or the same page of what --max-targets left out.
+    for (path, more) in [
+        ("/same?q=1", &[][..]),
+        ("/echo?other=1", &[]),
+        ("/echo?other=1", &["--inject-header", "q"]),
+        ("/echo?other=1", &["--inject-names"]),
+    ] {
+        let (id, s) = env.job(&format!("http://127.0.0.1:{port}{path}"), "reflected", more);
+        assert_eq!(s["scripts"][0]["covered"], true, "{path} {more:?}: {s}");
+        assert_eq!(gone(&id), (0, 0), "{path} {more:?}");
+    }
+    let both = ["--max-targets", "1", &url];
+    let (id, s) = env.job(&format!("http://127.0.0.1:{port}/same?q=1"), "reflected", &both);
+    assert_eq!((&s["targets"], &s["scripts"][0]["covered"]), (&json!(1), &json!(true)), "{s}");
+    assert_eq!(gone(&id), (0, 0));
+
+    // It finished, and found nothing there any more. What it tested is kept for this alone.
     let (id, s) = env.job(&url, "reflected", &[]);
     assert_eq!(s["scripts"][0]["covered"], true, "{s}");
+    assert!(s.get("scripts_tested").is_none(), "{s}");
     assert_eq!(gone(&id), (1, 1));
+    // A scan of the recorded request is enough, as `findings retest` says to run.
+    let base =
+        env.rows("SELECT base_history_id FROM findings WHERE alert_ref LIKE 'active-script:%'")[0][0].to_string();
+    let args = ["scan", "active", "--history-id", &base, "--no-rules", "--no-oob", "--scripts", "reflected"];
+    let id = env.ok(&[&args[..], &["--background"]].concat())["job"].to_string();
+    env.ok(&["job", "wait", &id, "--timeout", "60"]);
+    assert_eq!(env.ok(&["findings", "compare", "--scan", &id])["summary"]["fixed"], 1);
+}
+
+#[test]
+fn what_a_finding_keeps_is_cut_and_still_says_where_it_is_from() {
+    let (port, _, _) = serve();
+    let env = Env::new("cut");
+    let url = format!("http://127.0.0.1:{port}/echo?q=1");
+    let long = "function scan(unit) {
+        if (!unit.round) return { requests: [{ payload: 'p'.repeat(5000) }] };
+        return { findings: { name: 'Long', info: 'i'.repeat(8000), param: unit.point.name } };
+    }";
+    let file = env.add("long", "param", long);
+    env.scan(&url, "long", &[]);
+    let kept =
+        env.rows("SELECT substr(other_info, -130), param FROM findings WHERE alert_ref = 'active-script:long:long'");
+    let sha = env.ok(&["scan", "script", "list"])["scripts"][0]["sha256"].as_str().unwrap().to_string();
+    assert!(kept[0][0].as_str().unwrap().ends_with(&format!("Active script check long (sha256 {sha})")), "{kept:?}");
+    assert_eq!(kept[0][1], "query:q", "the point's own name is the point");
+    let t = env.ok(&["scan", "script", "test", &file, "--history", "1", "--active", "param", "--send"]);
+    assert_eq!(t["findings"][0]["attack"].as_str().unwrap().len(), 4000);
+}
+
+#[test]
+fn refused_requests_count_towards_the_limit() {
+    let (port, seen, _) = serve();
+    let env = Env::new("refused");
+    let query: Vec<String> = (0..8).map(|n| format!("p{n}=1")).collect();
+    env.ok(&["send", "--url", &format!("http://127.0.0.1:{port}/same?{}", query.join("&"))]);
+    let file = env.script(
+        "put.js",
+        "function scan(unit) {
+            if (unit.round < 2) return { requests: Array(8).fill({ method: 'PUT' }) };
+        }",
+    );
+    // 16 for each of 8 insertion points, none of them sent.
+    let t = env.ok(&["scan", "script", "test", &file, "--history", "1", "--active", "param", "--send"]);
+    assert_eq!((&t["refused"], t["requests"].as_array().unwrap().len()), (&json!(100), 100), "{}", t["problems"]);
+    assert!(t["problems"].to_string().contains("limit of 100 requests"), "{}", t["problems"]);
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
 #[test]
@@ -705,11 +769,23 @@ fn a_policy_runs_the_scripts_a_person_put_in_it() {
 
     let scan = |more: &[&str]| env.ok(&[&["scan", "active", &url, "--no-oob", "--policy", "mine"][..], more].concat());
     env.ok(&["scan", "script", "remove", "other"]);
+    // One that is gone keeps nobody from changing the rest, as the app does (all of it as
+    // JSON); a name the policy never had is still refused, and so is a new policy's.
+    let edited = r#"{"enabled": false, "strength": "medium", "scripts": ["other", "reflected"]}"#;
+    let saved = env.ok(&["scan", "policy", "save", "mine", "--json", edited]);
+    assert_eq!((&saved["strength"], &saved["scripts"]), (&json!("medium"), &json!(["other", "reflected"])));
+    for (name, scripts) in [("mine", "nobody"), ("fresh", "other")] {
+        assert!(env.refused(&[], &["scan", "policy", "save", name, "--scripts", scripts]).contains(scripts));
+    }
     let s = scan(&[]);
     assert_eq!(s["raised"], json!({"active-script:reflected:reflected": 1}), "{s}");
     assert_eq!(s["policy"]["scripts"], json!(["other", "reflected"]));
     let of = |name: &str| s["scripts"].as_array().unwrap().iter().find(|r| r["name"] == name).unwrap();
     assert_eq!((&of("reflected")["status"], &of("other")["status"]), (&json!("completed"), &json!("skipped")), "{s}");
+    // Named again beside the policy's own (as the app does once another is ticked), it is
+    // skipped, not a scan that doesn't start.
+    let again = scan(&["--scripts", "other,reflected"]);
+    assert_eq!(again["scripts"].as_array().unwrap().len(), 2, "{again}");
     // --scripts wins over it.
     let s = scan(&["--scripts", "none", "--rules", "40012"]);
     assert!(s.get("scripts").is_none(), "{s}");
@@ -720,47 +796,87 @@ fn a_policy_runs_the_scripts_a_person_put_in_it() {
 }
 
 #[test]
-fn an_agent_neither_sets_up_nor_runs_an_active_script() {
+fn an_agent_runs_what_a_person_switched_on_and_sets_up_nothing() {
     let (port, seen, _) = serve();
     let env = Env::new("agent");
     let url = format!("http://127.0.0.1:{port}/echo?q=1");
     let file = env.add("reflected", "param", REFLECTED);
+    env.add("off", "param", REFLECTED);
+    env.ok(&["scan", "disable", "active-script:off"]);
     env.ok(&["send", "--url", &url]);
-    env.ok(&["scan", "policy", "save", "person", "--others", "off", "--scripts", "reflected"]);
+    env.ok(&["scan", "policy", "save", "person", "--others", "off", "--scripts", "reflected,off"]);
     let why = "runs code from a file, so it isn't offered through MCP";
     let refused = |args: &[&str]| {
         let e = env.refused(&[AGENT], args);
         assert!(e.contains(why), "{args:?}: {e}");
     };
+    let from = seen.lock().unwrap().len();
     refused(&["scan", "script", "add", "mine", &file, "--active", "page"]);
     refused(&["scan", "script", "add", "reflected", &file, "--active", "page"]);
     refused(&["scan", "script", "test", &file, "--history", "1", "--active", "page"]);
     refused(&["scan", "script", "test", &file, "--history", "1", "--active", "page", "--send"]);
     refused(&["scan", "script", "remove", "reflected"]);
-    refused(&["scan", "active", &url, "--no-rules", "--scripts", "reflected"]);
-    refused(&["scan", "active", &url, "--scripts", "all"]);
-    refused(&["scan", "active", &url, "--scripts", "reflected", "--background"]);
+    refused(&["scan", "enable", "active-script:off"]);
     // Nor can it leave one for a person to run unawares.
     refused(&["scan", "policy", "save", "trap", "--scripts", "reflected"]);
     refused(&["scan", "policy", "save", "trap", "--from", "person"]);
     refused(&["scan", "policy", "save", "trap", "--json", r#"{"scripts": ["reflected"]}"#]);
     let (code, v) = env.run_as(&[AGENT], &["scan", "policy", "save", "plain", "--from", "person", "--scripts", "none"]);
     assert_eq!((code, &v["data"]["scripts"]), (0, &json!([])), "{v}");
+    assert_eq!(lines(&seen, from), [""; 0]);
 
-    // Under a person's policy its scan runs, without the script, and says so; in the
-    // background too, where another process runs it.
-    let from = seen.lock().unwrap().len();
-    let scan = ["scan", "active", &url, "--no-oob", "--policy", "person", "--rules", "0"];
-    let (code, v) = env.run_as(&[AGENT], &scan);
-    let run = &v["data"]["scripts"][0];
-    assert_eq!((code, &run["status"], &run["covered"]), (0, &json!("skipped"), &json!(false)), "{v}");
-    assert!(run["reason"].as_str().unwrap().contains("an agent's scan"), "{run}");
-    let (code, v) = env.run_as(&[AGENT], &[&scan[..], &["--background"]].concat());
-    assert_eq!(code, 0, "{v}");
-    let id = v["data"]["job"].to_string();
+    // It runs one that is on by naming it, with `all`, or under a person's policy; never one
+    // that is off. In the background too, where another process runs it.
+    let status = |v: &Value, name: &str| {
+        let run = v["scripts"].as_array().unwrap().iter().find(|r| r["name"] == name).cloned().unwrap_or_default();
+        (run["status"].clone(), run["requests"].clone(), run["reason"].clone())
+    };
+    let scan = |more: &[&str]| {
+        let args = [&["scan", "active", &url, "--no-oob", "--no-rules"][..], more].concat();
+        let (code, v) = env.run_as(&[AGENT], &args);
+        assert_eq!(code, 0, "{more:?}: {v}");
+        v["data"].clone()
+    };
+    let ran = |v: &Value| assert_eq!(status(v, "reflected").0, "completed", "{v}");
+    ran(&scan(&["--scripts", "reflected"]));
+    let all = scan(&["--scripts", "all"]);
+    ran(&all);
+    assert_eq!(all["scripts"].as_array().unwrap().len(), 1, "{all}");
+    for more in [&["--scripts", "reflected,off"][..], &["--policy", "person"]] {
+        let v = scan(more);
+        ran(&v);
+        let (off, requests, reason) = status(&v, "off");
+        assert_eq!((off, requests), (json!("skipped"), json!(0)), "{v}");
+        assert!(reason.as_str().unwrap().contains("switched off"), "{reason}");
+    }
+    let id = scan(&["--policy", "person", "--background"])["job"].to_string();
     env.ok(&["job", "wait", &id, "--timeout", "60"]);
-    assert_eq!(env.ok(&["job", "status", &id])["result"]["scripts"][0]["status"], "skipped");
-    assert!(!lines(&seen, from).iter().any(|l| l.contains("bp7")), "{:?}", lines(&seen, from));
+    ran(&env.ok(&["job", "status", &id])["result"]);
+    let origins = env.rows("SELECT DISTINCT origin FROM history WHERE source = 'scan' AND url LIKE '%bp7%'");
+    assert_eq!(origins, [json!(["mcp"])], "what it had sent is on record as an agent's");
+    // A changed file runs for nobody.
+    std::fs::write(&file, REFLECTED.replace("<bp7>", "<changed>")).unwrap();
+    let changed = scan(&["--scripts", "reflected"]);
+    assert_eq!(status(&changed, "reflected").0, "skipped", "{changed}");
+    assert!(!lines(&seen, 0).iter().any(|l| l.contains("changed")));
+    env.add("reflected", "param", REFLECTED);
+
+    // The rules on methods and the Host header are the same as for its other requests.
+    let host =
+        "function scan(u) { if (!u.round) return { requests: [{ headers: { 'X-Forwarded-Host': 'evil.test' } }] }; }";
+    env.add("host", "page", host);
+    let put = "function scan(u) { if (!u.round) return { requests: [{ method: 'PUT' }] }; }";
+    env.add("put", "page", put);
+    let from = seen.lock().unwrap().len();
+    let v = scan(&["--scripts", "host,put"]);
+    for (name, why) in [("host", "--host-header-test"), ("put", "--include-methods PUT")] {
+        let run = v["scripts"].as_array().unwrap().iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!((&run["covered"], &run["requests"]), (&json!(false), &json!(0)), "{run}");
+        assert!(run["problems"][0]["error"].as_str().unwrap().contains(why), "{run}");
+    }
+    assert_eq!(lines(&seen, from), ["GET /echo?q=1 HTTP/1.1"], "only the baseline");
+    assert_eq!(status(&scan(&["--scripts", "host", "--host-header-test"]), "host").1, 1);
+    assert_eq!(env.scan(&url, "host", &[])["scripts"][0]["requests"], 1, "a person's scan sends it");
 
     // It may read them and switch one off, and not on again.
     let (code, v) = env.run_as(&[AGENT], &["scan", "script", "list"]);

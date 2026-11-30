@@ -312,6 +312,9 @@ struct Shared {
     /// The project's auth profiles' secrets as the scan started, to mask in what an active
     /// script says; empty without one.
     secrets: Vec<String>,
+    /// The scan refuses foreign Hosts ([`HostPolicy::Refuse`]): `client` allows those of the
+    /// rules' own tests, and an active script's requests are held to it all the same.
+    strict_hosts: bool,
 }
 
 /// One response shared by identical requests; an error is kept as its message.
@@ -597,7 +600,7 @@ impl Cx {
         // before anything is sent.
         use crate::apiimport::api::{missing_opt_in, DEFAULT_METHODS};
         let opt_in = missing_opt_in(req.as_bytes(), DEFAULT_METHODS, &self.shared.check_methods).or_else(|| {
-            self.script.then(|| script::overridden_method(req.as_bytes(), &self.shared.check_methods)).flatten()
+            self.script.then(|| script::needs_opt_in(req.as_bytes(), &self.shared.check_methods)).flatten()
         });
         if let Some(opt_in) = opt_in.filter(|_| self.tool == Tool::Checks && !out_of_scope) {
             self.shared.check_skipped_methods.fetch_add(1, Ordering::Relaxed);
@@ -1317,6 +1320,7 @@ pub async fn run(
         check_skipped_methods: AtomicU64::new(0),
         match_rules,
         secrets,
+        strict_hosts: cfg.send.host == HostPolicy::Refuse,
     });
 
     // Build units of work.

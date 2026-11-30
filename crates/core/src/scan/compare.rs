@@ -194,7 +194,9 @@ pub fn compare_scan_with_set(store: &Store, scope: &ScanScope, baseline: Vec<Ite
 /// less `exclude_rules`). `check_ids`: the declarative checks known to have run: those named by
 /// id. Without ids, which checks ran depends on their severity and tags, which findings don't
 /// record, so no check finding is taken as covered. `scripts`: the active script checks its
-/// result says it covered (they finished everything, and nothing failed). `end` is None while the scan runs.
+/// result says it covered (they finished everything, and nothing failed), and `tested` where
+/// each was answered ([`script::tested_key`]): a script's finding is covered only there,
+/// whatever the scan's sites. `end` is None while the scan runs.
 /// `new_after`, before `start`, widens "new" to a finding the scan found again that was first
 /// seen after then: by a scan that failed in between, say, whose findings no gate looked at.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -210,6 +212,8 @@ pub struct ScanScope {
     pub check_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<String>,
+    #[serde(skip)]
+    pub tested: HashSet<String>,
     pub crawled: bool,
     /// The threshold the ported rules raised findings at (a scan policy's, or `--threshold`):
     /// a finding of lower confidence wouldn't have been raised, so it isn't covered.
@@ -242,7 +246,9 @@ pub struct Sighting<'a> {
     pub source: &'a str,
     pub rule_id: i64,
     pub alert_ref: &'a str,
+    pub method: &'a str,
     pub url: &'a str,
+    pub param: &'a str,
     pub confidence: &'a str,
 }
 
@@ -258,12 +264,14 @@ impl ScanScope {
         // A finding of lower confidence than the threshold it would have been raised at wasn't
         // looked for. Checks have the scan's threshold only.
         let confidence = Confidence::parse(f.confidence).unwrap_or(Confidence::Low);
+        // Told by its ref first: its rule id is 0, as a check's and Directory Browsing's are.
+        if let Some(name) = script::name_in(f.alert_ref) {
+            return f.source == "active"
+                && self.scripts.iter().any(|s| s == name)
+                && self.tested.contains(&script::tested_key(name, f.method, f.url, f.param))
+                && self.threshold.passes(confidence);
+        }
         site && match f.source {
-            // Its rule id is 0, as a check's and Directory Browsing's are: told by its ref first.
-            "active" if script::name_in(f.alert_ref).is_some() => {
-                script::name_in(f.alert_ref).is_some_and(|name| self.scripts.iter().any(|s| s == name))
-                    && self.threshold.passes(confidence)
-            }
             "active" => match f.alert_ref.strip_prefix("check:") {
                 Some(id) => self.check_ids.iter().any(|c| c == id) && self.threshold.passes(confidence),
                 None => {
@@ -299,7 +307,9 @@ impl ScanScope {
             source: &f.source,
             rule_id,
             alert_ref: &f.alert_ref,
+            method: &f.method,
             url: &f.url,
+            param: &f.param,
             confidence: &f.confidence,
         })
     }
@@ -343,7 +353,9 @@ pub fn compare_scan(store: &Store, scope: &ScanScope) -> Result<Comparison> {
             source: &f.source,
             rule_id: r.get(12)?,
             alert_ref: &f.alert_ref,
+            method: &f.method,
             url: &f.url,
+            param: &f.param,
             confidence: &f.confidence,
         };
         match scope.classify(&sighting) {
@@ -771,7 +783,17 @@ mod tests {
 
     fn seen_at(s: &ScanScope, id: i64, confidence: &str) -> Seen {
         let r = ROWS.iter().find(|r| r.0 == id).unwrap();
-        s.classify(&Sighting { time: r.1, last: r.2, source: r.3, rule_id: r.4, alert_ref: r.5, url: r.6, confidence })
+        s.classify(&Sighting {
+            time: r.1,
+            last: r.2,
+            source: r.3,
+            rule_id: r.4,
+            alert_ref: r.5,
+            method: "GET",
+            url: r.6,
+            param: "",
+            confidence,
+        })
     }
 
     fn all(s: &ScanScope) -> Vec<Seen> {
@@ -789,14 +811,28 @@ mod tests {
         assert!(!s.covers_item(&f("check:cve-1", "http://a.test/", "high", "open")));
         // Nor is a script check's finding, whose rule id is 0 as Directory Browsing's is, unless
         // the scan says it covered that script.
-        let mut script = f("active-script:mine:x", "http://a.test/", "high", "open");
+        let mut item = f("active-script:mine:x", "http://a.test/", "high", "open");
+        // Covered or not, only where it was tested again: the same method, URL and point.
+        let at = |name: &str, method: &str, url: &str, param: &str| ScanScope {
+            scripts: vec![name.into()],
+            tested: [script::tested_key(name, method, url, param)].into(),
+            // Not even a scan of picked requests needs a whole site for this.
+            origins: Some(vec![]),
+            ..s.clone()
+        };
+        let (method, param) = (item.method.clone(), item.param.clone());
         for rule_id in [None, Some(0)] {
-            script.rule_id = rule_id;
-            assert!(!s.covers_item(&script), "{rule_id:?}");
-            assert!(!ScanScope { scripts: vec!["mine2".into()], ..s.clone() }.covers_item(&script));
-            assert!(ScanScope { scripts: vec!["mine".into()], ..s.clone() }.covers_item(&script));
-            let high = ScanScope { scripts: vec!["mine".into()], threshold: Threshold::High, ..s.clone() };
-            assert_eq!(high.covers_item(&script), script.confidence == "high");
+            item.rule_id = rule_id;
+            assert!(!s.covers_item(&item), "{rule_id:?}");
+            assert!(!ScanScope { scripts: vec!["mine".into()], ..s.clone() }.covers_item(&item));
+            assert!(at("mine", &method, "http://a.test/?x=1", &param).covers_item(&item));
+            assert!(!at("mine2", &method, "http://a.test/", &param).covers_item(&item));
+            assert!(!at("mine", "PUT", "http://a.test/", &param).covers_item(&item));
+            assert!(!at("mine", &method, "http://a.test/other", &param).covers_item(&item));
+            assert!(!at("mine", &method, "http://b.test/", &param).covers_item(&item));
+            assert!(!at("mine", &method, "http://a.test/", "cookie:q").covers_item(&item));
+            let high = ScanScope { threshold: Threshold::High, ..at("mine", &method, "http://a.test/", &param) };
+            assert_eq!(high.covers_item(&item), item.confidence == "high");
         }
         assert!(!s
             .covers_item(&Item { source: MANUAL_SOURCE.into(), ..f("manual:idor", "http://a.test/", "high", "open") }));

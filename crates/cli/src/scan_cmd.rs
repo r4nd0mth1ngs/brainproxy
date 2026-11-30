@@ -41,7 +41,7 @@ pub enum ScanCmd {
         active: bool,
     },
     /// Enable passive rules by id, or checks by check id (a passive script check: script:NAME, an
-    /// active one, which then runs in the scans that name it: active-script:NAME).
+    /// active one, which then runs in the scans that name it, an agent's too: active-script:NAME).
     Enable { ids: Vec<String> },
     /// Disable passive rules by id, or checks by check id (a passive script check: script:NAME, an
     /// active one: active-script:NAME).
@@ -96,7 +96,7 @@ pub enum ScriptCmd {
         running until you add it again. Switch it off and on with `scan disable script:NAME` and `scan enable \
         script:NAME`; `scan passive --rescan` runs it over the history there already is.\n\n\
         With --active the file defines scan(unit), called for each insertion point, request or site. unit has \
-        round (from 0), scope, strength, base (the exchange above, bodies cut at 256 KiB), point (kind, name, \
+        round (from 0), scope, strength, base (the exchange above, bodies cut at 192 KiB), point (kind, name, \
         value; null without one), exchanges (the last round's answers: index, method, target, status, headers, \
         body, ms, or error), state and left (rounds, requests). It returns nothing when done, or { requests, \
         findings, state }. A request is { payload } (at the insertion point), or changes to the base request: \
@@ -105,8 +105,8 @@ pub enum ScriptCmd {
         At most 8 requests a round, 5 rounds and 20 requests a unit, and 5000 requests a scan.\n\
         The script sends nothing itself: the scanner builds and checks each request, and sends it to the base \
         request's target under the scan's scope, rate, session and --include-methods. Redirects aren't followed. \
-        It runs only in a person's scan that names it (`scan active --scripts NAME`, or a policy), never in an \
-        agent's. Switch it off and on with `scan disable active-script:NAME` and `scan enable active-script:NAME`."
+        It runs only in a scan that names it (`scan active --scripts NAME`, or a policy): a person's, or an \
+        agent's, through MCP. Switch it off and on with `scan disable active-script:NAME` and `scan enable active-script:NAME`."
     )]
     Add {
         /// Its name: letters, digits, '_', '-' and '.'. Its findings' alert refs start with
