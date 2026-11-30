@@ -1448,18 +1448,25 @@ fn an_environment_that_cant_be_read_stops_only_what_uses_it() {
     env.staging(&origin);
     env.ok(&["rules", "add", "--location", "request-header", "--name", "X-User", "--replace", "{{user}}"]);
     env.ok(&["rules", "add", "--location", "request-header", "--name", "X-Plain", "--replace", "yes"]);
+    let send = ["rules", "add", "--applies-to", "send", "--location", "request-header", "--name"];
+    env.ok(&[&send[..], &["X-Send", "--replace", "{{user}}"]].concat());
+    env.ok(&[&send[..], &["X-Also", "--replace", "yes"]].concat());
     env.ok(&["environment", "use", "staging"]);
     let db = rusqlite::Connection::open(&env.project).unwrap();
     db.execute("UPDATE environments SET variables = 'S3CRET'", []).unwrap();
     drop(db);
+    // A send's rules leave out the one that uses it, as the proxy's do.
     env.ok(&["send", "--url", &origin]);
-    server.one();
+    let got = server.one();
+    assert!(got.contains("\r\nX-Also: yes\r\n") && !got.contains("X-Send") && !got.contains("{{user}}"), "{got}");
     assert!(env.refused(&[], &["send", "--environment", "staging", "--url", &origin], None).contains("can't be read"));
     // What doesn't use it still works, and says why the rule that does isn't applied.
-    let why = |skipped: &Value| {
-        assert_eq!(skipped.as_array().unwrap().len(), 1, "{skipped}");
-        assert!(skipped[0]["id"] == 1 && skipped[0]["reason"].as_str().unwrap().contains("can't be read"), "{skipped}");
+    let skipped_ids = |skipped: &Value, ids: &[i64]| {
+        let got: Vec<i64> = skipped.as_array().unwrap().iter().filter_map(|s| s["id"].as_i64()).collect();
+        assert_eq!(got, ids, "{skipped}");
+        assert!(skipped.as_array().unwrap().iter().all(|s| s["reason"].as_str().unwrap().contains("can't be read")));
     };
+    let why = |skipped: &Value| skipped_ids(skipped, &[1, 3]);
     let rules = env.ok(&["rules", "list"]);
     why(&rules["skipped"]);
     assert_eq!(rules["environment"], "staging");
@@ -1470,9 +1477,9 @@ fn an_environment_that_cant_be_read_stops_only_what_uses_it() {
     why(&env.ok(&["rules", "add", "--location", "request-header", "--match", "nothing", "--replace", "x"])["skipped"]);
     let raw = Some(&b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n"[..]);
     let tested = env.ok_as(&[], &["rules", "test", "--as", "proxy"], raw);
-    why(&tested["skipped"]);
+    skipped_ids(&tested["skipped"], &[1]);
     assert!(tested.to_string().contains("X-Plain: yes") && !tested.to_string().contains("{{user}}"), "{tested}");
-    env.ok_as(&[], &["rules", "test", "--rule", "2"], raw);
+    assert_eq!(env.ok_as(&[], &["rules", "test", "--rule", "2"], raw)["environment"], "staging");
     assert!(env.refused(&[], &["rules", "test", "--rule", "1"], raw).contains("can't be read"));
     assert!(env
         .refused(&[], &["rules", "test", "--rule", "2", "--environment", "staging"], raw)

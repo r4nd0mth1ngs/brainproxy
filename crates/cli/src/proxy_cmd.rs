@@ -1362,7 +1362,7 @@ pub fn proxy(project: &Path, home: &Path, cmd: ProxyCmd, out: &Out) -> Result<()
                 "rules_enabled": rules.iter().filter(|r| r.enabled && !breaks_head(r)).count(),
                 // Saved before line breaks in a head replacement were refused, or they can't be
                 // applied now (a script that changed, a secret variable with no value): left out.
-                "rules_skipped": skipped_rules(&rules, &store.rules_environment(None)),
+                "rules_skipped": skipped_rules(&rules, &rules_environment(&store)?.1),
                 "scope": scope,
                 "recording_last_change": changes.recent(1).first(),
                 "recording_narrowed_by_agent": narrowed,
@@ -2612,14 +2612,15 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
     let mut edited = None;
     match cmd {
         RulesCmd::List => {
-            let skipped = skipped_rules(&rules, &store.rules_environment(None));
+            let (name, environment) = rules_environment(&store)?;
+            let skipped = skipped_rules(&rules, &environment);
             let failures = rule_failures(&store, &rules);
             let data = json!({
                 "rules": rules,
                 "skipped": skipped,
                 "failures": failures,
                 "revisions": rule_revisions(&rules),
-                "environment": store.environment_in_use()?,
+                "environment": name,
             });
             out.ok(data, || {
                 let mut text = serde_json::to_string_pretty(&rules).unwrap_or_default();
@@ -2872,12 +2873,13 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
     // What a rule's script last failed on says nothing of a rule that is gone, or that was
     // switched off or on, or changed, since.
     brainproxy_core::rules::forget_failures(&store, |id| rules.iter().any(|r| r.id == id) && !touched.contains(&id))?;
+    let (name, environment) = rules_environment(&store)?;
     let mut data = json!({
         "rules": rules,
-        "skipped": skipped_rules(&rules, &store.rules_environment(None)),
+        "skipped": skipped_rules(&rules, &environment),
         "failures": rule_failures(&store, &rules),
         "revisions": rule_revisions(&rules),
-        "environment": store.environment_in_use()?,
+        "environment": name,
     });
     if let Some(i) = edited {
         data["rule"] = json!(rules[i]);
@@ -3068,9 +3070,9 @@ fn test_rules(
     // A rule whose script can't run now is left out as an engine leaves it out; one asked for
     // by id is what is being tested, so that is an error.
     let mut skipped = Vec::new();
-    let environment = match &test.environment {
-        Some(name) => Ok(store.rules_environment(Some(name))?),
-        None => store.rules_environment(None),
+    let (name, environment) = match test.environment {
+        Some(name) => (Some(name.clone()), Ok(Some(store.environment(&name)?))),
+        None => rules_environment(store)?,
     };
     for rule in &tried {
         let problem =
@@ -3162,7 +3164,7 @@ fn test_rules(
     }
     let mut data = Value::Object(results);
     data["host"] = json!(host);
-    if let Some(name) = test.environment.or(store.environment_in_use()?) {
+    if let Some(name) = name {
         data["environment"] = json!(name);
     }
     data["tried"] = json!(tried.iter().map(|r| r.id).collect::<Vec<_>>());
@@ -3206,6 +3208,16 @@ fn skipped_rules(rules: &[Rule], environment: &Result<Option<Environment>, Error
 
 /// Why `rule` can't be applied with the variables of `environment`. When that can't be read, it
 /// is why for the rules that use it, and no reason to say nothing of the others.
+/// The environment rules use and its name, from one read of which that is. Reading it may fail
+/// on its own (see [`rule_variable_problem`]).
+type RulesEnvironment = (Option<String>, Result<Option<Environment>, Error>);
+
+fn rules_environment(store: &Store) -> Result<RulesEnvironment, Error> {
+    let name = store.environment_in_use()?;
+    let environment = name.as_deref().map(|n| store.environment(n)).transpose();
+    Ok((name, environment))
+}
+
 fn rule_variable_problem(rule: &Rule, environment: &Result<Option<Environment>, Error>) -> Option<String> {
     match environment {
         Ok(environment) => brainproxy_core::rules::variable_problem(rule, environment.as_ref()),

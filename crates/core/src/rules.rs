@@ -1300,9 +1300,16 @@ impl RuleSet {
         }
         // Not asked for when no rule has a variable: a resumed fuzz run whose environment is gone
         // goes on, as its template has its values already.
-        let environment = match rules.iter().any(|r| r.enabled && uses_environment(r)) {
-            true => store.rules_environment(environment)?,
-            false => None,
+        let environment = match (rules.iter().any(|r| r.enabled && uses_environment(r)), environment) {
+            (false, _) => None,
+            (true, Some(name)) => store.rules_environment(Some(name))?,
+            // The one in use can't be read: its rules are left out, as a running proxy leaves
+            // them out, and never applied without their variables.
+            (true, None) => store.rules_environment(None).unwrap_or_else(|e| {
+                eprintln!("brainproxy: match-and-replace rules with variables not applied: {e}");
+                rules.retain(|r| !uses_environment(r));
+                None
+            }),
         };
         let set = Self::compile_with(&rules, environment.as_ref())?;
         Ok((!set.rules.is_empty()).then(|| Arc::new(set)))

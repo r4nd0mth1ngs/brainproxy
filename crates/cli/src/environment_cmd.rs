@@ -22,7 +22,8 @@ const SYNTAX: &str = "With --environment NAME, {{variable}} (no spaces) is repla
 #[derive(Subcommand)]
 pub enum EnvironmentCmd {
     /// List the environments and their variables (a secret's value is never shown), and which
-    /// one match-and-replace rules use.
+    /// one match-and-replace rules use. One whose variables can't be read is listed with why
+    /// (`problem`) and none of them.
     List,
     /// Show one environment and its variables. A secret's value is never shown: only where it
     /// comes from and where it may go.

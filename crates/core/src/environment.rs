@@ -1153,10 +1153,18 @@ impl Store {
     }
 }
 
-type Row = (String, String, Option<String>, String);
+/// An environment's name, variables, origin and when it changed. The variables are bytes: what is
+/// stored may not be text, and only reading them can say so.
+type Row = (String, Vec<u8>, Option<String>, String);
 
 fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    use rusqlite::types::ValueRef;
+    // A number or NULL holds no variables either: read as none, it can't be read as JSON.
+    let variables = match r.get_ref(1)? {
+        ValueRef::Text(b) | ValueRef::Blob(b) => b.to_vec(),
+        _ => Vec::new(),
+    };
+    Ok((r.get(0)?, variables, r.get(2)?, r.get(3)?))
 }
 
 /// Why an environment can't be read, as a `problem` says it: without the error's kind.
@@ -1184,7 +1192,7 @@ fn may_change(name: &str, origin: Option<&str>) -> Result<()> {
 
 fn from_row((name, variables, origin, updated): Row) -> Result<Environment> {
     // Never the JSON error itself: it can quote a value.
-    let variables = serde_json::from_str(&variables).map_err(|_| {
+    let variables = serde_json::from_slice(&variables).map_err(|_| {
         Error::InvalidInput(format!(
             "environment {name:?}: its stored variables can't be read (a newer build may be able to)"
         ))
@@ -1572,5 +1580,23 @@ mod tests {
         for e in [store.environment("e").unwrap_err(), store.environments().unwrap_err()] {
             assert!(e.to_string().contains("can't be read") && !e.to_string().contains("HUNTER2"), "{e}");
         }
+    }
+
+    #[test]
+    fn what_isnt_text_is_listed_as_unreadable_and_can_be_removed() {
+        let mut store = Store::open_in_memory().unwrap();
+        for (name, value) in [("blob", "X'5b5d'"), ("bytes", "CAST(X'ff00' AS TEXT)"), ("number", "7")] {
+            let sql = format!("INSERT INTO environments (name, variables) VALUES ('{name}', {value})");
+            store.conn.execute(&sql, []).unwrap();
+        }
+        let shown = store.environments_shown().unwrap();
+        let problems: Vec<_> =
+            shown.iter().map(|e| (e["name"].as_str().unwrap(), e.get("problem").is_some())).collect();
+        // A blob that holds JSON is read as it.
+        assert_eq!(problems, [("blob", false), ("bytes", true), ("number", true)]);
+        for name in ["bytes", "number"] {
+            store.environment_remove(name).unwrap();
+        }
+        assert_eq!(store.environments().unwrap().len(), 1);
     }
 }
