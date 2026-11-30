@@ -607,7 +607,15 @@ impl Cx {
                 missing_opt_in(&bytes, DEFAULT_METHODS, &included).or_else(|| script::needs_opt_in(&bytes, &included))
             })
             .await
-            .map_err(|_| Error::InvalidInput("a script check's request couldn't be checked".into()))?
+            .map_err(|_| Error::InvalidInput("a script check's request couldn't be checked".into()))
+            // The scan may have stopped, or run out of time, meanwhile: nothing goes out after that.
+            .and_then(|opt_in| {
+                if self.stopped() {
+                    Err(Error::Protocol("scan stopped".into()))
+                } else {
+                    Ok(opt_in)
+                }
+            })?
         } else {
             missing_opt_in(req.as_bytes(), DEFAULT_METHODS, &self.shared.check_methods)
         };
@@ -1734,6 +1742,90 @@ mod tests {
         assert_eq!((s.new_findings, s.pruned), (1, None), "{s:?}");
         assert_eq!(rows.len(), 4, "{rows:?}");
         assert!(!serde_json::to_value(&s).unwrap().as_object().unwrap().contains_key("pruned"));
+    }
+
+    /// Stops the scan as a script's request is about to be checked, and tries to send it.
+    struct SendsAfterStop;
+
+    impl ActiveRule for SendsAfterStop {
+        fn id(&self) -> u32 {
+            999_997
+        }
+        fn name(&self) -> &'static str {
+            "sends after stop"
+        }
+        fn alerts(&self) -> &'static [&'static AlertDef] {
+            &[]
+        }
+        fn scope(&self) -> RuleScope {
+            RuleScope::Page
+        }
+        fn scan<'a>(&'a self, cx: &'a Cx) -> BoxFuture<'a> {
+            Box::pin(async move {
+                let script = Cx {
+                    base: cx.base.clone(),
+                    point: None,
+                    shared: cx.shared.clone(),
+                    strength: cx.strength,
+                    threshold: cx.threshold,
+                    tool: cx.tool,
+                    script: true,
+                    failed: Mutex::default(),
+                };
+                // Past the last check before it, as when the scan stops while this one is made.
+                cx.shared.ctl.request_stop();
+                let request = cx.base.request.clone();
+                let sent = script.client_send(request.clone(), &cx.base.target, &request, None, false).await;
+                assert!(
+                    matches!(&sent, Err(Error::Protocol(e)) if e == "scan stopped"),
+                    "{:?}",
+                    sent.map(|r| r.status)
+                );
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scripts_request_isnt_sent_once_the_scan_stopped_while_it_was_checked() {
+        static RULE: SendsAfterStop = SendsAfterStop;
+        let port = answering_server().await;
+        let project = std::env::temp_dir().join(format!("bp-active-after-stop-{}.bpdb", std::process::id()));
+        let _ = std::fs::remove_file(&project);
+        let scope = crate::guard::ScopeSpec { name: None, include: vec!["127.0.0.1".into()], exclude: vec![] };
+        let target = ScanTarget {
+            history_id: None,
+            target: Target::from_url(&format!("http://127.0.0.1:{port}/")).unwrap(),
+            request: format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").into_bytes(),
+            response: b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            duration_ms: None,
+        };
+        let cfg = ActiveConfig {
+            strength: Strength::Medium,
+            tuning: Default::default(),
+            concurrency: 1,
+            rate: None,
+            send: SendOptions {
+                guard: Some(crate::guard::Guard::from_specs(vec![scope]).unwrap()),
+                ..Default::default()
+            },
+            points: PointOptions::default(),
+            rules: None,
+            exclude_rules: vec![],
+            no_rules: true,
+            checks: vec![&RULE],
+            scripts: Default::default(),
+            max_duration: None,
+            auth: None,
+            oob: None,
+            oob_wait: Duration::ZERO,
+            check_methods: vec![],
+            prune: false,
+        };
+        let s = run(&project, vec![target], cfg, JobControl::default()).await.unwrap();
+        // It ran to its end: nothing went out, and nothing is on record as if it had.
+        assert_eq!((s.errors, s.units_done, s.stopped), (0, 1, true), "{s:?}");
+        assert_eq!(Store::open(&project).unwrap().count().unwrap(), 0);
+        let _ = std::fs::remove_file(&project);
     }
 
     /// [`ThreeAttacks`] runs as a declarative check here: a check takes the scan's strength and

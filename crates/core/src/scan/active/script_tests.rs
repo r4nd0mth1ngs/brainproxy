@@ -618,6 +618,18 @@ fn an_encoded_body_of_the_base_request_hides_no_method() {
     read(&request("Content-Type: multipart/form-data; boundary=charset123\r\n", body.as_bytes())).unwrap();
     let body = format!("--b\r\n{part}Content-Type: text/plain; charset=utf-16\r\n\r\nx\r\n--b--\r\n");
     assert!(read(&request("Content-Type: multipart/form-data; boundary=b\r\n", body.as_bytes())).is_err());
+    // A part starts where a line does, with the boundary in its own case.
+    let typed = "Content-Type: text/plain; charset=utf-16";
+    for (data, fine) in [
+        (format!("x--aa{typed}\r\n\r\n"), true),
+        (format!("x--Aa{typed}\r\n\r\n"), true),
+        (format!("x\r\n--aa\r\n{typed}\r\n\r\ny"), true),
+        ("x\r\n--Aa\r\nCONTENT-TYPE: text/plain; Charset=UTF-16\r\n\r\ny".to_string(), false),
+    ] {
+        let body = format!("--Aa\r\n{part}\r\n{data}\r\n--Aa--\r\n");
+        let sent = read(&request("Content-Type: multipart/form-data; Boundary=Aa\r\n", body.as_bytes()));
+        assert_eq!(sent.is_ok(), fine, "{data}");
+    }
     read(&request("Content-Encoding: identity\r\n", b"a=1")).unwrap();
     let upload = b"--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\
                    Content-Type: application/octet-stream\r\n\r\n\x00\xff<meta charset=utf-16>\r\n--b--\r\n";

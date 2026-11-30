@@ -1226,31 +1226,31 @@ fn unreadable(request: &[u8], head: &RequestHead) -> bool {
     if body.is_empty() {
         return false;
     }
-    let types: Vec<String> = head
-        .headers
-        .iter()
-        .filter(|(n, _)| read_as(n) == "content-type")
-        .map(|(_, v)| v.to_ascii_lowercase())
-        .collect();
-    // The parameter, not any text that has the word in it.
+    let given: Vec<&String> =
+        head.headers.iter().filter(|(n, _)| read_as(n) == "content-type").map(|(_, v)| v).collect();
+    let types: Vec<String> = given.iter().map(|v| v.to_ascii_lowercase()).collect();
+    // The parameter, not any text that has the word in it. Its value as given: a boundary's
+    // case counts.
     let parameter = |value: &str, wanted: &str| -> Option<String> {
         value.split(';').skip(1).filter_map(|p| p.split_once('=')).find_map(|(name, value)| {
             let name = name.trim().trim_end_matches('*');
-            (name == wanted).then(|| value.trim().trim_matches(['"', '\'']).to_string())
+            name.eq_ignore_ascii_case(wanted).then(|| value.trim().trim_matches(['"', '\'']).to_string())
         })
     };
-    let mut charsets: Vec<String> = types.iter().filter_map(|t| parameter(t, "charset")).collect();
+    let mut charsets: Vec<String> = given.iter().filter_map(|t| parameter(t, "charset")).collect();
     if types.iter().any(|t| t.contains("multipart")) {
-        // The parts' own headers, not what is in an uploaded file. Without a boundary to tell
-        // them by, every line that could be one.
-        let body = String::from_utf8_lossy(body).to_ascii_lowercase().replace("\r\n", "\n");
-        let boundary = types.iter().find_map(|t| parameter(t, "boundary")).filter(|b| !b.is_empty());
+        // The parts' own headers, not what is in an uploaded file: a part starts where a line
+        // does, with the boundary as it is given. Without one to tell them by, every line that
+        // could be a header.
+        let body = format!("\n{}", String::from_utf8_lossy(body).replace("\r\n", "\n"));
+        let boundary = given.iter().find_map(|t| parameter(t, "boundary")).filter(|b| !b.is_empty());
         let heads: Vec<&str> = match &boundary {
-            Some(b) => body.split(&format!("--{b}")).filter_map(|part| part.split("\n\n").next()).collect(),
+            Some(b) => body.split(&format!("\n--{b}")).filter_map(|part| part.split("\n\n").next()).collect(),
             None => vec![&body],
         };
-        let lines = heads.iter().flat_map(|head| head.lines()).filter(|line| line.starts_with("content-type"));
-        charsets.extend(lines.filter_map(|line| parameter(line, "charset")));
+        let lines = heads.iter().flat_map(|head| head.lines());
+        let typed = lines.filter(|line| line.to_ascii_lowercase().starts_with("content-type"));
+        charsets.extend(typed.filter_map(|line| parameter(line, "charset")));
     }
     // Those that keep ASCII as it is, so a name or a word written in it reads the same.
     let known = [
@@ -1272,7 +1272,7 @@ fn unreadable(request: &[u8], head: &RequestHead) -> bool {
         "euc-kr",
         "koi8-",
     ];
-    let charset = charsets.iter().any(|name| !known.iter().any(|k| name.starts_with(k)));
+    let charset = charsets.iter().any(|name| !known.iter().any(|k| name.to_ascii_lowercase().starts_with(k)));
     let bom =
         body.starts_with(&[0xff, 0xfe]) || body.starts_with(&[0xfe, 0xff]) || body.starts_with(&[0, 0, 0xfe, 0xff]);
     // UTF-16 and UTF-32 need no BOM for a JSON parser to find them.
