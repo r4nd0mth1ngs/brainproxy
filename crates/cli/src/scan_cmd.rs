@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use brainproxy_core::scan::active::{self, ActiveSettings};
+use brainproxy_core::scan::active::script::{self, ActiveScript, ScriptSettings};
+use brainproxy_core::scan::active::{self, ActiveSettings, RuleScope};
 use brainproxy_core::scan::compare;
 use brainproxy_core::scan::findings_db::{FindingEdit, FindingFilter, ManualFinding};
 use brainproxy_core::scan::passive::{self, PassiveSettings, SETTINGS_KEY};
@@ -39,12 +40,15 @@ pub enum ScanCmd {
         #[arg(long)]
         active: bool,
     },
-    /// Enable passive rules by id, or passive checks by check id (a script check: script:NAME).
+    /// Enable passive rules by id, or checks by check id (a passive script check: script:NAME, an
+    /// active one, which then runs in the scans that name it, an agent's too: active-script:NAME).
     Enable { ids: Vec<String> },
-    /// Disable passive rules by id, or passive checks by check id (a script check: script:NAME).
+    /// Disable passive rules by id, or checks by check id (a passive script check: script:NAME, an
+    /// active one: active-script:NAME).
     Disable { ids: Vec<String> },
-    /// Passive checks you write as scripts: a JavaScript file whose check(exchange) is given
-    /// each recorded request and response and returns findings.
+    /// Checks you write as scripts, in JavaScript: passive ones, whose check(exchange) is given
+    /// each recorded request and response and returns findings, and active ones, whose
+    /// scan(unit) also says what requests to send.
     #[command(subcommand)]
     Script(ScriptCmd),
     /// Saved scan policies: which active rules run, at what strength and threshold, for
@@ -76,9 +80,11 @@ pub enum ScanCmd {
 
 #[derive(Subcommand)]
 pub enum ScriptCmd {
-    /// Add a script as a passive check of this project, or with a name it already has, name its
-    /// file again (after you changed it). Not offered through MCP.
-    #[command(after_help = "The file defines check(exchange). exchange has id, method, url, scheme, host, port, \
+    /// Add a script as a passive check of this project (with --active, an active one, which has
+    /// scans send requests), or with a name it already has, name its file again (after you
+    /// changed it). Not offered through MCP.
+    #[command(
+        after_help = "A passive check's file defines check(exchange). exchange has id, method, url, scheme, host, port, \
         path, query, status, and request and response, each with headers ([name, value] pairs) and body (text; \
         bodyBase64 when it isn't text; cut at 2 MiB, with bodyTruncated). It returns nothing, a finding or a list \
         of findings: { name, risk (info, low, medium, high, critical; default info), confidence (low, medium, high; \
@@ -88,30 +94,86 @@ pub enum ScriptCmd {
         access and each call under a time limit. It sends nothing. A call that fails finds nothing, and `scan \
         passive` lists it under script_errors. The file is pinned by its sha256: if it changes, the check stops \
         running until you add it again. Switch it off and on with `scan disable script:NAME` and `scan enable \
-        script:NAME`; `scan passive --rescan` runs it over the history there already is.")]
+        script:NAME`; `scan passive --rescan` runs it over the history there already is.\n\n\
+        With --active the file defines scan(unit), called for each insertion point, request or site. unit has \
+        round (from 0), scope, strength, base (the exchange above, bodies cut at 192 KiB), point (kind, name, \
+        value; null without one), exchanges (the last round's answers: index, method, target, status, headers, \
+        body, ms, or error), state and left (rounds, requests). It returns nothing when done, or { requests, \
+        findings, state }. A request is { payload } (at the insertion point), or changes to the base request: \
+        method, target (a path on the same site), body or bodyBase64; either may have headers (null removes one). \
+        Findings are as above, with exchange (the index they are in) and attack. state comes back in the next call. \
+        At most 8 requests a round, 5 rounds and 20 requests a unit, and 5000 requests a scan.\n\
+        The script sends nothing itself: the scanner builds and checks each request, and sends it to the base \
+        request's target under the scan's scope, rate, session and --include-methods. Redirects aren't followed. \
+        It runs only in a scan that names it (`scan active --scripts NAME`, or a policy): a person's, or an \
+        agent's, through MCP. Switch it off and on with `scan disable active-script:NAME` and `scan enable active-script:NAME`."
+    )]
     Add {
-        /// Its name: letters, digits, '_', '-' and '.'. Its findings' alert refs start with script:NAME.
+        /// Its name: letters, digits, '_', '-' and '.'. Its findings' alert refs start with
+        /// script:NAME (active-script:NAME for an active one).
         name: String,
         /// The JavaScript file.
         file: PathBuf,
         /// The sha256 the file must have: the one of the text you read.
         #[arg(long, value_name = "HEX")]
         sha256: Option<String>,
+        /// An active check, which has scans send requests: run once for each insertion point
+        /// (param), each request attacked (page) or each site (host).
+        #[arg(long, value_enum, value_name = "PER")]
+        active: Option<PerArg>,
     },
-    /// List the script checks: file, sha256, whether each is on, and why one doesn't run.
+    /// List the script checks, passive and active (kind): file, sha256, whether each is on, and
+    /// why one doesn't run.
     List,
     /// Remove a script check. Its findings stay until a rescan (`scan passive --rescan`), which
     /// removes the ones nobody triaged, as it does for a rule that is switched off.
     Remove { name: String },
-    /// Run a script's check on a history row and print the findings it returns. Nothing is
-    /// saved, and nothing is sent. Not offered through MCP.
+    /// Run a script's check on a history row and print the findings it returns, saving none.
+    /// Nothing is sent, except with --active and --send. Not offered through MCP.
+    #[command(after_help = "With --active alone, the requests of the script's first round are built, checked and \
+        shown, and NOTHING IS SENT. With --active and --send, REQUESTS ARE SENT to the row's target, as a scan \
+        sends them: inside the engagement scope, recorded in history (source scan), and with a method other than \
+        GET, HEAD, OPTIONS and POST only with --include-methods. At most 100.")]
     Test {
         /// The JavaScript file.
         file: PathBuf,
         /// The history row whose request and response it is given.
         #[arg(long)]
         history: i64,
+        /// Test it as an active check, run once for each insertion point (param), the request
+        /// (page) or the site (host). Shows the requests it would send first; sends nothing
+        /// without --send.
+        #[arg(long, value_enum, value_name = "PER")]
+        active: Option<PerArg>,
+        /// With --active: send the requests, at the row's target.
+        #[arg(long, requires = "active")]
+        send: bool,
+        /// With --send: the auth profile to send them as.
+        #[arg(long, value_name = "NAME", requires = "send")]
+        auth: Option<String>,
+        /// With --active: also use a row, and with --send also send requests, with these
+        /// methods (comma-separated, or `all`), as `scan active --include-methods` does.
+        #[arg(long, value_delimiter = ',', value_name = "METHODS", requires = "active")]
+        include_methods: Vec<String>,
     },
+}
+
+/// What one unit of an active script check covers.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum PerArg {
+    Param,
+    Page,
+    Host,
+}
+
+impl PerArg {
+    fn get(self) -> RuleScope {
+        match self {
+            PerArg::Param => RuleScope::Param,
+            PerArg::Page => RuleScope::Page,
+            PerArg::Host => RuleScope::Host,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -1063,7 +1125,17 @@ pub fn scan(project: &Path, home: &Path, cmd: ScanCmd, out: &Out) -> Result<(), 
                         "alerts": r.alerts().iter().map(|a| json!({"alert_ref": a.alert_ref, "name": a.name, "risk": a.risk.as_str()})).collect::<Vec<_>>()})
                 })
                 .collect();
-            out.ok(json!({"count": rules.len(), "rules": rules}), || {
+            // Apart from the rules, whose ids are numbers: a script check is named with --scripts.
+            let saved: ScriptSettings = store.setting(script::SETTINGS_KEY)?;
+            let scripts: Vec<_> = saved
+                .scripts
+                .iter()
+                .filter(|s| {
+                    filter.as_deref().is_none_or(|f| s.id().to_ascii_lowercase().contains(&f.to_ascii_lowercase()))
+                })
+                .map(active_script_item)
+                .collect();
+            out.ok(json!({"count": rules.len(), "rules": rules, "scripts": scripts}), || {
                 rules
                     .iter()
                     .map(|r| {
@@ -1080,6 +1152,16 @@ pub fn scan(project: &Path, home: &Path, cmd: ScanCmd, out: &Out) -> Result<(), 
                             }
                         )
                     })
+                    .chain(scripts.iter().map(|s| {
+                        format!(
+                            "{:>6}  {:<6} {:<7} {} ({}: runs only when named with --scripts or in a policy)",
+                            "script",
+                            s["scope"].as_str().unwrap_or(""),
+                            "",
+                            s["name"].as_str().unwrap_or(""),
+                            if s["enabled"] == true { "on" } else { "off" }
+                        )
+                    }))
                     .collect::<Vec<_>>()
                     .join("\n")
             });
@@ -1201,7 +1283,9 @@ fn update_disabled(store: &Store, ids: &[String], disable: bool, out: &Out) -> R
     }
     let known: Vec<u32> = passive::all_rules().iter().map(|r| r.id()).collect();
     let mut settings: PassiveSettings = store.setting(SETTINGS_KEY)?;
+    let mut active: ScriptSettings = store.setting(script::SETTINGS_KEY)?;
     let (mut rules, mut checks) = (Vec::new(), Vec::new());
+    let mut switched = Vec::new();
     for id in ids {
         match id.parse::<u32>() {
             Ok(n) if known.contains(&n) => rules.push(n),
@@ -1214,6 +1298,16 @@ fn update_disabled(store: &Store, ids: &[String], disable: bool, out: &Out) -> R
                 }
                 checks.push(id.clone())
             }
+            Err(_) if active.scripts.iter().any(|s| &s.id() == id) => {
+                for s in active.scripts.iter_mut().filter(|s| &s.id() == id) {
+                    // A person's to do too: it has scans send requests.
+                    if !disable && !s.enabled {
+                        crate::mcp::check_script(&format!("scan enable {id}: an active script check"))?;
+                    }
+                    s.enabled = !disable;
+                }
+                switched.push(id.clone())
+            }
             Err(_) => return Err(Error::NotFound(format!("passive rule or check {id}"))),
         }
     }
@@ -1225,25 +1319,50 @@ fn update_disabled(store: &Store, ids: &[String], disable: bool, out: &Out) -> R
     }
     settings.disabled.sort_unstable();
     settings.disabled_checks.sort();
-    store.set_setting(SETTINGS_KEY, &settings)?;
-    out.ok(json!(settings), || format!("disabled rules: {:?}", settings.disabled));
+    // Each setting is saved only when it was one of its own that was switched.
+    if switched.len() < ids.len() {
+        store.set_setting(SETTINGS_KEY, &settings)?;
+    }
+    let mut data = json!(settings);
+    if !switched.is_empty() {
+        store.set_setting(script::SETTINGS_KEY, &active)?;
+        data["active_scripts"] = json!(active.scripts.iter().map(active_script_item).collect::<Vec<_>>());
+    }
+    out.ok(data, || {
+        let mut lines = vec![format!("disabled rules: {:?}", settings.disabled)];
+        lines.extend(switched.iter().map(|id| format!("{id} is {}", if disable { "off" } else { "on" })));
+        lines.join("\n")
+    });
     Ok(())
 }
 
-/// `scan script`: the passive checks a person wrote as scripts.
+/// An active script check as it is listed: with whether it is on and why it doesn't run.
+fn active_script_item(s: &ActiveScript) -> serde_json::Value {
+    let mut item = json!(s);
+    item["id"] = json!(s.id());
+    item["kind"] = json!("active");
+    if let Err(problem) = s.check.script().read() {
+        item["problem"] = json!(problem);
+    }
+    item
+}
+
+/// `scan script`: the checks a person wrote as scripts, passive and active.
 fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
     use brainproxy_core::hooks::{Hook, HookKind, ScriptRef};
     use brainproxy_core::provenance::Outcome;
     use passive::ScriptCheck;
     let store = Store::open(project)?;
     let mut settings: PassiveSettings = store.setting(SETTINGS_KEY)?;
+    let mut saved: ScriptSettings = store.setting(script::SETTINGS_KEY)?;
     // The checks as `scan script list` gives them: with whether each is on and why one doesn't run.
-    let listed = |settings: &PassiveSettings| -> Vec<serde_json::Value> {
+    let listed = |settings: &PassiveSettings, saved: &ScriptSettings| -> Vec<serde_json::Value> {
         settings
             .scripts
             .iter()
             .map(|c| {
                 let mut item = json!(c);
+                item["kind"] = json!("passive");
                 item["id"] = json!(c.id());
                 item["enabled"] = json!(!settings.disabled_checks.contains(&c.id()));
                 if let Err(problem) = c.script().read() {
@@ -1251,6 +1370,7 @@ fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
                 }
                 item
             })
+            .chain(saved.scripts.iter().map(active_script_item))
             .collect()
     };
     let text = |items: &[serde_json::Value]| -> String {
@@ -1265,6 +1385,9 @@ fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
                 i["file"].as_str().unwrap_or(""),
                 i["sha256"].as_str().unwrap_or("")
             );
+            if let Some(per) = i["scope"].as_str() {
+                line.push_str(&format!("  active, per {per}: sends requests"));
+            }
             if let Some(problem) = i["problem"].as_str() {
                 line.push_str(&format!("\n  warning: it doesn't run: {problem}"));
             }
@@ -1274,16 +1397,33 @@ fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
     };
     match cmd {
         ScriptCmd::List => {}
-        ScriptCmd::Add { name, file, sha256 } => {
+        ScriptCmd::Add { name, file, sha256, active } => {
             crate::mcp::check_script("scan script add")?;
+            // One name is one check, so `remove` and what replaces a file mean one thing.
+            let (taken, other) = match active {
+                Some(_) => (settings.scripts.iter().any(|c| c.name == name), "a passive"),
+                None => (saved.scripts.iter().any(|s| s.check.name == name), "an active"),
+            };
+            if taken {
+                return Err(Error::Conflict(format!(
+                    "{name} is {other} script check: remove it first, or use another name"
+                )));
+            }
+            if active.is_some() && ScriptCheck::valid_name(&name) && !ActiveScript::valid_name(&name) {
+                return Err(Error::InvalidInput(format!(
+                    "{name:?} can't name an active script check: `--scripts` reads all and none its own way"
+                )));
+            }
             if !ScriptCheck::valid_name(&name) {
                 return Err(Error::InvalidInput(format!(
                     "{name:?} can't name a script check: use up to 40 letters, digits, '_', '-' and '.'"
                 )));
             }
             let script = ScriptRef::pin(&file, sha256.as_deref())?;
-            // Started now, so a script that throws as it loads or has no check function says so here.
-            let hook = Hook::load(HookKind::Check, &script).map_err(Error::InvalidInput)?;
+            // Started now, so a script that throws as it loads or has no check (or scan) function
+            // says so here.
+            let kind = if active.is_some() { HookKind::Scan } else { HookKind::Check };
+            let hook = Hook::load(kind, &script).map_err(Error::InvalidInput)?;
             hook.verify().map_err(|e| Error::InvalidInput(format!("script {}: {e}", hook.name())))?;
             let check = ScriptCheck {
                 name: name.clone(),
@@ -1291,13 +1431,29 @@ fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
                 sha256: script.sha256,
                 origin: Some(brainproxy_core::provenance::origin().to_string()),
             };
-            match settings.scripts.iter_mut().find(|c| c.name == name) {
-                Some(old) => *old = check,
-                None => settings.scripts.push(check),
+            if let Some(per) = active {
+                let scope = per.get();
+                match saved.scripts.iter_mut().find(|s| s.check.name == name) {
+                    // A switch a person set stays as it was, as a passive check's does.
+                    Some(old) => *old = ActiveScript { check, scope, enabled: old.enabled },
+                    None => saved.scripts.push(ActiveScript { check, scope, enabled: true }),
+                }
+                store.set_setting(script::SETTINGS_KEY, &saved)?;
+            } else {
+                match settings.scripts.iter_mut().find(|c| c.name == name) {
+                    Some(old) => *old = check,
+                    None => settings.scripts.push(check),
+                }
+                store.set_setting(SETTINGS_KEY, &settings)?;
             }
-            store.set_setting(SETTINGS_KEY, &settings)?;
+        }
+        ScriptCmd::Remove { name } if saved.scripts.iter().any(|s| s.check.name == name) => {
+            crate::mcp::check_script("scan script remove")?;
+            saved.scripts.retain(|s| s.check.name != name);
+            store.set_setting(script::SETTINGS_KEY, &saved)?;
         }
         ScriptCmd::Remove { name } => {
+            crate::mcp::check_script("scan script remove")?;
             let before = settings.scripts.len();
             settings.scripts.retain(|c| c.name != name);
             if settings.scripts.len() == before {
@@ -1307,7 +1463,12 @@ fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
             settings.disabled_checks.retain(|d| *d != id);
             store.set_setting(SETTINGS_KEY, &settings)?;
         }
-        ScriptCmd::Test { file, history } => {
+        ScriptCmd::Test { file, history, active: Some(per), send, auth, include_methods } => {
+            crate::mcp::check_script("scan script test")?;
+            let trial = crate::active_cmd::ScriptTrial { file, history, per: per.get(), send, auth, include_methods };
+            return trial.run(project, out);
+        }
+        ScriptCmd::Test { file, history, .. } => {
             crate::mcp::check_script("scan script test")?;
             let script = ScriptRef::pin(&file, None)?;
             let name = "test".to_string();
@@ -1365,7 +1526,7 @@ fn script_cmd(project: &Path, cmd: ScriptCmd, out: &Out) -> Result<(), Error> {
             return Ok(());
         }
     }
-    let items = listed(&settings);
+    let items = listed(&settings, &saved);
     out.ok(json!({"scripts": items}), || text(&items));
     Ok(())
 }

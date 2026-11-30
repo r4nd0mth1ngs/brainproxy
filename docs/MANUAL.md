@@ -1804,11 +1804,12 @@ brainproxy rules presets add remove-cookie-httponly
 
 ### Scripts
 
-Where text isn't enough, five places take a JavaScript file of yours: a match-and-replace
+Where text isn't enough, six places take a JavaScript file of yours: a match-and-replace
 rule whose replacement is computed, a request rule that may block a request or answer it
-itself, a fuzz payload processor, a fuzz payload set, and a passive check. A script is handed data and returns
+itself, a fuzz payload processor, a fuzz payload set, a passive check, and an active check. A script is handed data and returns
 data. It can't send anything, open a file or read the environment, and whatever it is handed
-is read-only.
+is read-only. An active check describes requests as data, and the scanner builds, checks and
+sends them.
 
 ```sh
 brainproxy rules add --location request-header --name X-Signature --script sign.js \
@@ -1818,6 +1819,9 @@ brainproxy rules add --location request --script gate.js --applies-to proxy,scan
 brainproxy fuzz run --url 'https://app.test/api?token=§t§' -p file:tokens.txt --process script:wrap.js
 brainproxy scan script add debug-headers checks/debug.js    # a passive check of your own
 brainproxy scan script test checks/debug.js --history 42    # what it finds in one exchange; nothing saved
+brainproxy scan script add --active param reflected checks/reflected.js   # an active check of your own
+brainproxy scan script test checks/reflected.js --history 42 --active param   # the requests it would send
+brainproxy scan active https://app.test/ --scripts reflected   # a scan that runs it
 ```
 
 **A rule's replacement** (`rules add --script FILE`, in place of `--replace`): the file defines
@@ -2002,6 +2006,106 @@ function check(x) {
   the checks with their files; `scan script remove NAME` removes one; its findings stay until a rescan, which removes
   the ones nobody triaged, as for a rule that is switched off.
 
+**An active check** (`scan script add --active PER NAME FILE`): the file defines `scan(unit)`,
+called once for each insertion point (`--active param`), each request attacked (`page`) or
+each site (`host`) of a scan that names it. It says what to send, and is called again with
+the answers, until it returns nothing more. It sends nothing itself.
+
+```js
+// reflected.js: a marker shown back unescaped
+function scan(unit) {
+  if (unit.round === 0) return { requests: [{ payload: "<bp7>" }] };
+  const [x] = unit.exchanges;
+  if (x.body && x.body.includes("<bp7>")) {
+    return { findings: { name: "Input shown unescaped", risk: "medium", evidence: "<bp7>" } };
+  }
+}
+```
+
+- `unit` has `round` (0 first), `scope`, `strength` (the scan's), `base` (the base request and
+  its response, as a passive check's `exchange`; bodies are cut at 192 KiB and headers at
+  32 KiB, with `headersTruncated`, here and in `exchanges`), `point` (`kind`,
+  `name` and `value` of the insertion point; `null` for `page` and `host`), `exchanges` (the
+  last round's answers, in the order asked for: `index`, `method`, `target`, `status`,
+  `headers`, `body`, `ms`, or `error` (a kind such as `timeout` or `invalid_input`) for one that
+  wasn't sent or answered), `state` (what the last call returned as `state`, at most 64 KiB) and
+  `left` (`rounds` and `requests` still allowed).
+- It returns nothing when it is done, or `{ requests, findings, state }`, each optional. A
+  request is `{ payload }`, put in at the insertion point and escaped for where it goes, or
+  changes to the base request: `method`, `target` (a path and query on the same site,
+  starting with one `/`, printable ASCII), `body` or `bodyBase64`. Either kind may have
+  `headers` (`{ name: value }` or `[name, value]` pairs; `null` takes one out). What isn't
+  changed is the base request's. A body of the script's is framed afresh (`Content-Length`);
+  a GET or HEAD made of a request with a body, without one of its own, has none.
+- A finding is a passive check's (`name`, `risk`, `confidence`, `param`, `evidence`, `info`,
+  `description`, `solution`, `cwe`, `id`) with `exchange`, the index of the answer it is in
+  (needed when there are several), and `attack` (the payload, by default). `param` is the
+  insertion point by default, with its kind (`query:id`, `cookie:id`, `name:form:id`), also
+  when the script gives just the point's name. It is filed with that exchange as an active finding with
+  alert ref `active-script:NAME:ID`, held to the scan's threshold, and its other info names the
+  script and the sha256 it ran with. What the project knows as secret (its auth profiles'
+  values) is masked in a finding's text and in a script's error before either is kept.
+- **What a script can't do.** It chooses neither where a request goes nor how: it can't set or
+  take out `Host`, `Content-Length`, `Transfer-Encoding`, `Content-Encoding`, `Connection`, `Upgrade`, `TE`,
+  `Trailer`, `Expect`, `Keep-Alive`, `HTTP2-Settings` or a `Proxy-` header (nor their `_`
+  spellings), give an absolute URL, `//host` or `CONNECT`, put a line break in a header, or
+  move or add an auth placeholder (`«auth:…»`): each stays in the field, cookie or header the
+  base request has it in (and its place among those of one name), and one in the body goes to no other path (give a body of your own
+  to send the request elsewhere). A body, its own or the base request's, has to be one the
+  checks below can read: not compressed, and in an encoding that keeps ASCII as it is, such
+  as UTF-8. With a compressed base request, give a body of your own. Each request is checked as built, whatever it
+  was built from (a payload at a header's insertion point too): its Host and framing must be
+  the base request's, it must be one request that servers read alike, and it may name no host
+  the base request doesn't. All of a round's requests are checked before any is sent, and a
+  round with a bad one sends nothing. Each goes out as the scan's rules' do: to the base
+  request's target, inside the engagement scope, at the scan's rate and concurrency, with its
+  session (which wins over a header the script sets), match-and-replace rules and signers,
+  recorded in history (source `scan`). Redirects aren't followed. A method other than GET,
+  HEAD, OPTIONS and POST, a GraphQL mutation, and a method named in an override header
+  (`X-HTTP-Method-Override` and the like) or a `_method` parameter, needs `--include-methods`:
+  without it the request isn't sent, and the script is told `invalid_input`. The body is read
+  for both as a form, as JSON, as multipart and as a GraphQL document, whatever its
+  Content-Type says, and names as PHP and Rack read them (`.method`, `a=1;_method=…`).
+- **Limits.** A round has at most 8 requests, a unit 5 rounds and 20 requests, and a script
+  5000 requests (refused ones count), 1000 findings and 10 minutes of calls in a scan; a call
+  gives at most 10 findings. These are each script's own: a scan may name any number of
+  scripts, and each has them all. A body or payload it gives is at most 1 MiB, and it sets at most 50 headers.
+  Calls run off the scan's own threads, four at a time for a script, each under the limits
+  below. A call that throws, returns something wrong or goes past a limit fails its unit, and
+  nothing of what it returned is used; the rest of the scan goes on.
+- **When it runs.** Only in a scan that names it: `scan active --scripts NAMES` (`all` for every
+  one that is switched on, `none` for none, not even the policy's), or a policy that does
+  (`scan policy save NAME --scripts NAMES`), whether a person or an agent starts it. `--no-rules --scripts NAMES` runs scripts alone.
+  It is switched on when added; `scan disable active-script:NAME` keeps scans from running it
+  and `scan enable active-script:NAME` lets them again. `scan rules --active` lists the checks
+  under `scripts`, apart from the rules, and `scan script list` lists them with the passive ones
+  (`kind`, and for an active one `scope`).
+- **What a scan says of it.** The result's `scripts` gives each one named: `status`
+  (`completed`, `incomplete` or `skipped`, with `reason`: switched off, gone, its file changed,
+  or it doesn't load), `units` and `units_done`, `requests`, `refused` (not
+  sent: a method not opted in, out of scope, blocked), `unanswered`, `findings`, the first
+  twenty different `problems` (the error, the first base request's history row, how many
+  times), and `covered`. Only a script that had something to run on and finished all of it with
+  nothing failed, refused or unanswered is `covered`. `findings compare --scan` and a scan's
+  observations take a finding of its as gone only then, never in a scan that was stopped,
+  timed out or failed, and only when the script was tested there again: it had a request
+  answered with the finding's method and URL (all of it but the query), for the finding's insertion
+  point (its `param`). So a scan of other pages, or of fewer kinds of input, says nothing of
+  it, and neither does one of a finding whose `param` the script made up, or that a later
+  round finds at a URL it then doesn't ask for. Coverage goes by the script's name: a file
+  added again under it stands for the one before. Opening a project with this version makes
+  it schema v24, whether or not it has scripts, and earlier versions then refuse to open it:
+  they would list a script's findings as fixed after any full scan. Keep a copy of the
+  project if you may go back to one. A job keeps what its scripts tested for this
+  (hashed, and not shown by `job status`). A script's finding is retested by scanning again
+  (`findings retest` says how).
+- **Trying one.** `scan script test FILE --history ID --active PER` builds and checks the
+  requests of the first round for that row and shows them; **nothing is sent**. With `--send`
+  (and `--auth NAME`, `--include-methods`) **the requests are sent**, at most 100, to the row's
+  target as a scan sends them, and recorded in history; the findings are shown and none is
+  saved. The row is read as `scan active --history-id` reads it (in scope, its method opted in,
+  answered by the target).
+
 What every script finds around it: the language itself (no `fetch`, `XMLHttpRequest`, timers
 that wait, modules or `import`), `CryptoJS` (MD5, SHA-1, SHA-256, SHA-384, SHA-512 and their
 HMACs; the Hex, Base64, Base64url, Utf8 and Latin1 encoders), `btoa`, `atob`, `Buffer.from`,
@@ -2057,7 +2161,14 @@ How a script is kept and run:
   is switched off or on, or removed.
 - **A person's.** Through MCP no script is named: `rules add --script` (a request rule's too), `rules test --script`, an
   import or `rules enable` of a script rule, `fuzz run --process script:` or `-p script:`, `scan enable` of a
-  script check, and `scan script add`, `test` and `remove` are refused or not offered. An
+  script check (an active one too), `scan policy save` of a policy with script checks, and
+  `scan script add`, `test` and `remove` are refused or not offered. An agent's scan does run
+  the active script checks a person added and has switched on, which adding one does, when it
+  names them (`scan active --scripts`, `all` too) or a person's policy does: switch off one it
+  shouldn't run. The agent's own `--include-methods` then applies to their requests, as to a
+  template's, and without `--host-header-test` none of them names a host the scope doesn't list in
+  `X-Forwarded-Host`, `X-Host`, `X-Forwarded-Server`, `X-Original-Host`,
+  `X-HTTP-Host-Override` or `Forwarded`, as rule 100010 doesn't run. An
   agent's requests still go through the script rules a person set, as they go through a
   signer's script, and it can list them, try a saved rule that is switched on with `rules test
   --rule`, and switch a rule or check off, except a request rule: its script may be what keeps
@@ -3168,6 +3279,13 @@ brainproxy scan active https://app.acme.test/ --crawl --policy api
   and kept as it is; the others still work.
 - Policies tune the ported rules only: `--checks` templates run at the scan's strength and
   threshold (the policy's own, or `--strength`/`--threshold`), never at a rule's own.
+- `--scripts NAMES` (or `"scripts": [...]` in `--json`) names the active script checks the
+  policy runs, in place of those it had (`--scripts none` takes them out); see
+  [Scripts](#scripts). A name must be one the project has. A script removed or switched off
+  since is skipped by the scans that use the policy, and they say so; it keeps nobody from
+  changing the rest of the policy. Through MCP a policy with script checks isn't saved; one a
+  person saved runs them in an agent's scan too. `scan active --scripts`
+  wins over the policy's, and the result's `policy.scripts` says what the policy named.
 
 `scan active --policy NAME` runs the rules as the policy says. Flags given as well win:
 `--strength` and `--threshold` apply to every rule, those with settings of their own too;
@@ -3603,7 +3721,9 @@ brainproxy poc clickjacking (--history-id 42 | --url URL) [--opacity 0.5] [--dec
   as fixed, with a warning.
 - **A scan** (`--scan JOB`): a `scan active --background` job in this project, using the same logic
   as the app's *Compare with a scan*: first found by it, found again by it, or covered by it and not
-  found again. Foreground scans have no job to name.
+  found again. Foreground scans have no job to name. An active script check's finding
+  is covered only where the script was tested again in a scan that covered it
+  (`scripts[].covered`), whatever sites the scan was of; see [Scripts](#scripts).
 - **Nothing**: every finding is new, which makes `--fail-on` a plain severity gate.
 
 Write the baseline with `--state all`, so that false positives and accepted risks you've triaged

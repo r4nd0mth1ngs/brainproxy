@@ -161,6 +161,7 @@ async fn scan(port: u16, path: &str, strength: Strength, host: HostPolicy, oob: 
         exclude_rules: vec![],
         no_rules: false,
         checks: vec![],
+        scripts: Default::default(),
         max_duration: None,
         auth: None,
         oob: endpoint,

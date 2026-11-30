@@ -99,6 +99,7 @@ fn run_scan_paths(port: u16, paths: &[&str], rules: &[u32], baseline: Option<&st
         exclude_rules: vec![],
         no_rules: false,
         checks: vec![],
+        scripts: Default::default(),
         max_duration: None,
         auth: None,
         oob: None,

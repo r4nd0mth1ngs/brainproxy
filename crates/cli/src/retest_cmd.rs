@@ -18,6 +18,7 @@ use std::path::Path;
 
 use brainproxy_core::auth::{Attempt, Keep};
 use brainproxy_core::http::{Client, RawRequest, SendOptions};
+use brainproxy_core::scan::active::script;
 use brainproxy_core::scan::findings_db::fingerprint;
 use brainproxy_core::scan::issues::Retest;
 // A retest's request is recorded with source RETEST_SOURCE, which the background passive scan
@@ -63,7 +64,21 @@ pub fn retest(project: &Path, a: RetestArgs, out: &Out) -> Result<(), Error> {
     let history_id = f["last_history_id"].as_i64().or(f["history_id"].as_i64());
     match source.as_str() {
         "passive" => {}
-        "active" => return Err(Error::InvalidInput(rescan_hint(a.id, &f))),
+        "active" => {
+            // The scan starts from the base request, whose method may not be the finding's.
+            let row = |id: Option<i64>| store.get(id?).ok();
+            let mut also: Vec<String> = Vec::new();
+            if let Some(base) = row(f["base_history_id"].as_i64()) {
+                also.push(base.entry.method);
+            }
+            // A script's attack may name another method for the application to act on, or be a
+            // GraphQL mutation.
+            if script::name_in(f["alert_ref"].as_str().unwrap_or_default()).is_some() {
+                let rows = [row(f["base_history_id"].as_i64()), row(history_id)];
+                also.extend(rows.iter().flatten().flat_map(|r| script::opt_ins(&r.request)));
+            }
+            return Err(Error::InvalidInput(rescan_hint(a.id, &f, &also)));
+        }
         "manual" => {
             return Err(Error::InvalidInput(format!(
                 "finding {} was added by hand: test it again by hand, then `findings mark {} --state fixed` \
@@ -267,17 +282,27 @@ fn evidence_header(response: &[u8], evidence: &str) -> Option<String> {
 /// attack was built from. Not of the finding's URL, which is the attack's (`?q=apple%27`): a
 /// scan that starts from the payload doesn't see the injection it is looking for, and would
 /// report it gone.
-fn rescan_hint(id: i64, f: &Value) -> String {
+/// `also` holds what else the scan needs `--include-methods` for.
+fn rescan_hint(id: i64, f: &Value, also: &[String]) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    let mut what = match f["alert_ref"].as_str().unwrap_or_default().strip_prefix("check:") {
-        Some(check) => format!("--checks SOURCE --check-ids={}", quote(check)),
-        None => format!("--rules={}", f["rule_id"].as_i64().unwrap_or(0)),
+    let alert_ref = f["alert_ref"].as_str().unwrap_or_default();
+    let script = script::name_in(alert_ref);
+    let mut what = match (alert_ref.strip_prefix("check:"), script) {
+        (Some(check), _) => format!("--checks SOURCE --check-ids={}", quote(check)),
+        (None, Some(name)) => format!("--no-rules --scripts={}", quote(name)),
+        (None, None) => format!("--rules={}", f["rule_id"].as_i64().unwrap_or(0)),
     };
     // Found on a name: a scan that leaves names alone can't find it again.
     if f["param"].as_str().is_some_and(|p| p.starts_with("name:")) {
         what.push_str(" --inject-names");
     }
-    let method = quote(f["method"].as_str().unwrap_or("GET"));
+    let mut methods = vec![f["method"].as_str().unwrap_or("GET").to_string()];
+    for method in also {
+        if !methods.iter().any(|m| m.eq_ignore_ascii_case(method)) {
+            methods.push(method.clone());
+        }
+    }
+    let method = quote(&methods.join(","));
     let (target, aside) = match f["base_history_id"].as_i64() {
         Some(base) => (format!("--history-id {base} --include-methods {method}"), String::new()),
         // From before brainproxy kept the baseline: the URL without the attack's query.
@@ -449,13 +474,13 @@ mod tests {
     fn an_active_findings_retest_scans_the_request_the_attack_came_from() {
         let f = json!({"alert_ref": "40018", "rule_id": 40018, "method": "GET", "param": "q",
             "url": "http://shop.test/search?q=apple%27", "base_history_id": 7});
-        let hint = rescan_hint(3, &f);
+        let hint = rescan_hint(3, &f, &[]);
         assert!(hint.contains("`scan active --history-id 7 --include-methods 'GET' --rules=40018`"), "{hint}");
         assert!(!hint.contains("apple"), "{hint}");
         // No baseline recorded: the URL without the attack, and what to add back.
         let f = json!({"alert_ref": "40018", "rule_id": 40018, "method": "GET", "param": "q",
             "url": "http://shop.test/search?q=apple%27"});
-        let hint = rescan_hint(3, &f);
+        let hint = rescan_hint(3, &f, &[]);
         assert!(
             hint.contains("`scan active 'http://shop.test/search' --include-methods 'GET' --rules=40018`"),
             "{hint}"
@@ -463,6 +488,14 @@ mod tests {
         assert!(hint.contains("(q among them)") && !hint.contains("apple"), "{hint}");
         let f = json!({"alert_ref": "40012", "rule_id": 40012, "method": "GET", "param": "name:q",
             "url": "http://shop.test/search?x=1", "base_history_id": 7});
-        assert!(rescan_hint(3, &f).contains("--rules=40012 --inject-names`"), "{}", rescan_hint(3, &f));
+        // The scan starts from the base request: its method needs opting in to as well.
+        let based = json!({"method": "GET", "base_history_id": 7, "alert_ref": "active-script:mine:x"});
+        let hint = rescan_hint(3, &based, &["DELETE".into(), "get".into(), "MUTATION".into()]);
+        assert!(
+            hint.contains("--history-id 7 --include-methods 'GET,DELETE,MUTATION' --no-rules --scripts='mine'"),
+            "{hint}"
+        );
+        assert!(rescan_hint(3, &based, &["GET".into()]).contains("--include-methods 'GET' "));
+        assert!(rescan_hint(3, &f, &[]).contains("--rules=40012 --inject-names`"), "{}", rescan_hint(3, &f, &[]));
     }
 }

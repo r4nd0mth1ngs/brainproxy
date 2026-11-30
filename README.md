@@ -33,8 +33,11 @@ Only use it against systems you are authorized to test.
   record and send nothing, next to the built-in passive rules.
 - **Scripts where text isn't enough.** A JavaScript file of yours can compute a
   match-and-replace rule's replacement (sign each request, say), process fuzz payloads, or be
-  a passive check that returns findings. It runs in a sandbox with no file or network access,
-  under a time and memory limit, and only when you name it: an agent through MCP can't.
+  a passive check that returns findings, or an active check that says what to send and judges
+  the answers while the scanner sends every request through the scope guard. It runs in a
+  sandbox with no file or network access, under a time and memory limit, and only when you
+  name it: an agent through MCP can't add one. (Its scans may run the active checks you
+  have switched on.)
 - **Reports people can read.** Findings › Report… builds a report for its reader, with a
   live preview: technical, an executive summary with posture and trends, a developer
   handoff with a curl line per finding, or a retest letter of what changed since a day.

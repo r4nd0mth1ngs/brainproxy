@@ -233,6 +233,7 @@ pub(crate) async fn scan(rule: u32, targets: Vec<ScanTarget>, opts: Opts) -> (Ac
         exclude_rules: vec![],
         no_rules: false,
         checks: vec![],
+        scripts: Default::default(),
         max_duration: None,
         auth: None,
         oob: endpoint,

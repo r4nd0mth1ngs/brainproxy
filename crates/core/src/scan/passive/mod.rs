@@ -314,7 +314,7 @@ impl ScriptChecks {
                 }
             };
             for f in found {
-                match script_alert(name, &f) {
+                match script_alert(SCRIPT_PREFIX, "passive", name, &f) {
                     Ok(def) => out
                         .push(def.raise(f.param, f.evidence).risk(f.risk).confidence(f.confidence).other_info(f.info)),
                     Err(e) => self.note(name, Some(hook), msg.history_id, &e),
@@ -324,10 +324,10 @@ impl ScriptChecks {
     }
 }
 
-/// A body as a script check reads it: text (and base64 when it isn't UTF-8), cut at
-/// [`SCRIPT_BODY`].
-fn body_view(part: Value, body: &[u8]) -> Value {
-    let mut cut = &body[..body.len().min(SCRIPT_BODY)];
+/// A body as a script check reads it: text (and base64 when it isn't UTF-8), cut at `max`
+/// bytes.
+pub(crate) fn body_view(part: Value, body: &[u8], max: usize) -> Value {
+    let mut cut = &body[..body.len().min(max)];
     // Text cut inside a character is still text: the cut goes back to the character's start.
     if let Err(e) = std::str::from_utf8(cut) {
         if cut.len() < body.len() && e.error_len().is_none() {
@@ -351,18 +351,24 @@ fn exchange_view(msg: &Message) -> Value {
         "path": msg.path,
         "query": msg.query,
         "status": msg.status,
-        "request": body_view(json!({ "headers": msg.req_headers }), &msg.req_body),
-        "response": body_view(json!({ "headers": msg.resp_headers }), &msg.resp_body),
+        "request": body_view(json!({ "headers": msg.req_headers }), &msg.req_body, SCRIPT_BODY),
+        "response": body_view(json!({ "headers": msg.resp_headers }), &msg.resp_body, SCRIPT_BODY),
     })
 }
 
-/// The alert type of a script's finding: `script:NAME:KIND`, where the kind is the finding's
-/// `id` or made of its name. Kept for the process's life, like a declarative check's, so a
+/// The alert type of a script's finding: `script:NAME:KIND` (for an active check's,
+/// `active-script:NAME:KIND`), where the kind is the finding's `id` or made of its name. Kept for the process's life, like a declarative check's, so a
 /// script may raise only so many kinds; the first finding of a kind gives its texts.
-fn script_alert(script: &str, f: &ScriptFinding) -> std::result::Result<&'static AlertDef, String> {
+/// `what` is the kind of check it is: passive or active.
+pub(crate) fn script_alert(
+    id_prefix: &str,
+    what: &str,
+    script: &str,
+    f: &ScriptFinding,
+) -> std::result::Result<&'static AlertDef, String> {
     static DEFS: OnceLock<Mutex<HashMap<String, &'static AlertDef>>> = OnceLock::new();
     let mut defs = DEFS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    let prefix = format!("{SCRIPT_PREFIX}{script}:");
+    let prefix = format!("{id_prefix}{script}:");
     let alert_ref = format!("{prefix}{}", if f.id.is_empty() { "finding" } else { &f.id });
     if let Some(def) = defs.get(&alert_ref) {
         return Ok(def);
@@ -373,7 +379,7 @@ fn script_alert(script: &str, f: &ScriptFinding) -> std::result::Result<&'static
     }
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     // Marked as a user's own, wherever the finding is read.
-    let source = format!("Raised by the passive check script {script:?}, which a user of this project wrote: not one of brainproxy's own rules.");
+    let source = format!("Raised by the {what} check script {script:?}, which a user of this project wrote: not one of brainproxy's own rules.");
     let description = match f.description.trim() {
         "" => source,
         text => format!("{text}\n\n{source}"),

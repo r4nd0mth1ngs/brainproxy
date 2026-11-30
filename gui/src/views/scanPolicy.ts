@@ -21,6 +21,8 @@ export interface Policy {
   strength: Strength;
   threshold: Threshold;
   rules: Record<string, RuleSetting>;
+  /** The active script checks it runs, by name; absent from a CLI without them. */
+  scripts?: string[];
 }
 
 /** A policy as `scan policy list` shows it. */
@@ -41,7 +43,14 @@ export const THRESHOLD_TEXT: Record<Threshold, string> = {
 
 /** The policy part of a saved policy (what the editor changes). */
 export function policyOf(s: Policy): Policy {
-  return { enabled: s.enabled, strength: s.strength, threshold: s.threshold, rules: { ...(s.rules ?? {}) } };
+  return {
+    enabled: s.enabled,
+    strength: s.strength,
+    threshold: s.threshold,
+    rules: { ...(s.rules ?? {}) },
+    // Left out when there are none, so a CLI that doesn't know the field still takes the rest.
+    ...(s.scripts?.length ? { scripts: [...s.scripts] } : {}),
+  };
 }
 
 /** An active rule as `scan rules --active` lists it. */

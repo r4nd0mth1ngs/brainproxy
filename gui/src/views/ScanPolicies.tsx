@@ -7,6 +7,8 @@ import { useApp } from "../store";
 import { confirm } from "../ui/Confirm";
 import { DataTable, type Column } from "../ui/DataTable";
 import { usePoll } from "../ui/usePoll";
+import { ActiveScriptPicker } from "./ScriptChecks.tsx";
+import { SCRIPT_LIST_ARGS, type ScriptCheck } from "./scriptChecks.ts";
 import {
   DEFAULT_POLICY,
   effective,
@@ -42,6 +44,7 @@ export function ScanPolicies({ active }: { active: boolean }) {
   const app = useApp();
   const [saved, refresh] = usePolicies(active);
   const [rules] = usePoll<{ rules: ActiveRule[] }>(() => run(["scan", "rules", "--active"]), 300000, active);
+  const [scripts] = usePoll<{ scripts: ScriptCheck[] }>(() => run(SCRIPT_LIST_ARGS), 30000, active);
   // The policy being edited, and the saved one it was loaded from ("" for a new one).
   const [loaded, setLoaded] = useState("");
   const [name, setName] = useState("");
@@ -238,6 +241,7 @@ export function ScanPolicies({ active }: { active: boolean }) {
         {enabledCount(policy, all)} of {all.length} rules on; opt-in rules are off until ticked. Threshold {policy.threshold} raises {THRESHOLD_TEXT[policy.threshold]}; a finding below
         its rule's threshold isn't raised (the scan counts it). A scan's own strength, rules or threshold win over its policy.
       </p>
+      <ActiveScriptPicker scripts={scripts?.scripts ?? []} names={policy.scripts ?? []} pick={(names) => setPolicy({ ...policy, scripts: names })} />
       <DataTable rows={rows} columns={columns} rowKey={(r) => r.id} initialSort={{ key: "id", desc: false }} empty={rules ? "No rules match." : "Loading rules…"} />
     </div>
   );

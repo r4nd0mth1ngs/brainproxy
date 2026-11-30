@@ -13,6 +13,9 @@
 //! policy turns it on by name (`enabled: true`): a policy that leaves it unlisted, or on by
 //! default for every rule, keeps it off.
 //!
+//! Active script checks ([`crate::scan::active::script`]) are opt-in too: a policy runs those
+//! its `scripts` names, which only a person puts there, and only while they are switched on.
+//!
 //! Policies are kept in the project's settings (`setting.scan_policies`), all in one value: a
 //! map from name to policy.
 
@@ -22,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::scan::active::script::ActiveScript;
 use crate::scan::active::{all_rules, Strength};
 use crate::scan::Confidence;
 use crate::store::Store;
@@ -90,6 +94,9 @@ pub struct Policy {
     /// Per rule id.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub rules: BTreeMap<u32, RuleSetting>,
+    /// The active script checks it runs, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<String>,
 }
 
 /// Whether a scan at `strength` attacks names when nothing says: at high and insane, which ask
@@ -106,6 +113,7 @@ impl Default for Policy {
             threshold: Threshold::Low,
             inject_names: None,
             rules: BTreeMap::new(),
+            scripts: Vec::new(),
         }
     }
 }
@@ -119,11 +127,17 @@ pub struct Effective {
 }
 
 impl Policy {
-    /// Refuses rule ids that aren't active rules, and drops rule entries that set nothing.
+    /// Refuses rule ids that aren't active rules and names no script check can have, and drops
+    /// rule entries that set nothing.
     pub fn validate(mut self) -> Result<Self> {
         if let Some(bad) = self.rules.keys().find(|id| !all_rules().iter().any(|r| r.id() == **id)) {
             return Err(Error::NotFound(format!("active rule {bad}")));
         }
+        if let Some(bad) = self.scripts.iter().find(|name| !ActiveScript::valid_name(name)) {
+            return Err(Error::InvalidInput(format!("{bad:?} can't name an active script check")));
+        }
+        self.scripts.sort();
+        self.scripts.dedup();
         self.rules.retain(|_, s| !s.is_empty());
         Ok(self)
     }

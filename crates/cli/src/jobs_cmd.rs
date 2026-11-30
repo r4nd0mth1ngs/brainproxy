@@ -112,6 +112,10 @@ pub fn job(project: &Path, cmd: JobCmd, out: &Out) -> Result<(), Error> {
 /// A job, and whether its pid means anything here.
 fn shown(store: &Store, id: i64) -> Result<Value, Error> {
     let mut j = store.job_get(id)?;
+    // For comparisons only, and long.
+    if let Some(result) = j["result"].as_object_mut() {
+        result.remove(crate::active_cmd::SCRIPTS_TESTED);
+    }
     j["other_pid_namespace"] = json!(process::work_elsewhere(store, &lock_name(id)));
     let pid = j["pid"].as_u64().filter(|_| !is_finished(j["state"].as_str().unwrap_or("")));
     if let Some(pid) =

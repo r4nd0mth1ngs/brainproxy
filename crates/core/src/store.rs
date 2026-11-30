@@ -18,7 +18,7 @@ use crate::http::{Exchange, Target};
 
 /// The schema this build writes. A proxy records it when it starts, so `proxy status` can tell
 /// one started by an older build.
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
 
 /// The most history rows [`Store::prune_unreferenced`] deletes in one transaction.
 pub const PRUNE_CHUNK: usize = 500;
@@ -822,6 +822,13 @@ impl Store {
         }
         if version < 23 {
             add_missing_columns(&self.conn, SCHEMA_V23)?;
+        }
+        if version < 24 {
+            // Active script checks change no table: the version alone keeps older builds out.
+            // They take a script's finding (rule id 0, no `check:` ref) for a ported rule's, so
+            // after any full scan theirs would say it is fixed, and record it as gone. Another
+            // change to the schema needs a version and a step of its own: a project this build
+            // made 24 wouldn't get one added here.
         }
         if version < SCHEMA_VERSION {
             self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -2161,6 +2168,54 @@ mod tests {
         assert_eq!(store.sse_stream(stream).unwrap().history_id, Some(1));
         assert_eq!(store.prune_unreferenced(&[1]).0, 0);
         drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nothing of a project changes but its version, which builds without active script checks
+    /// refuse: they would take a script's finding for a ported rule's, and say it is fixed.
+    #[test]
+    fn a_project_on_v23_keeps_everything_and_an_older_build_refuses_it() {
+        use crate::scan::active::script::{ScriptSettings, SETTINGS_KEY};
+        use crate::scan::passive::PassiveSettings;
+        let dir = std::env::temp_dir().join(format!("bp-store-v23-scripts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.bpdb");
+        let check = crate::scan::passive::ScriptCheck {
+            name: "mine".into(),
+            file: "/a.js".into(),
+            sha256: "00".into(),
+            origin: Some("cli".into()),
+        };
+        let passive = PassiveSettings { scripts: vec![check], ..Default::default() };
+        let tables = |store: &Store| -> Vec<String> {
+            let mut stmt =
+                store.conn.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.map(|sql| sql.unwrap()).collect()
+        };
+        let before = {
+            let store = Store::open(&path).unwrap();
+            sample(&store);
+            store.set_setting(crate::scan::passive::SETTINGS_KEY, &passive).unwrap();
+            store.conn.pragma_update(None, "user_version", 23).unwrap();
+            tables(&store)
+        };
+        for _ in 0..2 {
+            let store = Store::open(&path).unwrap();
+            // Higher than the version of every build that doesn't know these findings.
+            assert!(store.schema_version().unwrap() >= 24);
+            assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+            assert_eq!(tables(&store), before);
+            assert_eq!(store.count().unwrap(), 1, "what was recorded stays");
+            let kept: PassiveSettings = store.setting(crate::scan::passive::SETTINGS_KEY).unwrap();
+            assert_eq!(kept, passive, "and so do the passive script checks");
+            assert_eq!(store.setting::<ScriptSettings>(SETTINGS_KEY).unwrap(), ScriptSettings::default());
+        }
+        // As an older build sees this one's project: from a newer schema, so not opened.
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
+        let Err(e) = Store::open(&path) else { panic!("a newer project was opened") };
+        assert!(e.to_string().contains("is newer than this build supports"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

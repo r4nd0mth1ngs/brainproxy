@@ -87,6 +87,32 @@ pub struct InsertionPoint {
 }
 
 impl InsertionPoint {
+    /// Its name with its kind (`query:id`, `name:cookie:sid`), which tells points of one name
+    /// apart: an active script check's findings go by it, and so does what one covered.
+    pub(crate) fn label(&self) -> String {
+        let kind = match self.kind {
+            PointKind::Query => "query",
+            PointKind::Form => "form",
+            PointKind::Json => "json",
+            PointKind::Cookie => "cookie",
+            PointKind::Header => "header",
+            PointKind::Multipart => "multipart",
+            PointKind::Xml => "xml",
+            PointKind::Path => "path",
+            PointKind::Name => {
+                let of = match &self.loc {
+                    Loc::Name(NameLoc::Query(_)) => "query",
+                    Loc::Name(NameLoc::Form(_)) => "form",
+                    Loc::Name(NameLoc::Json(_)) => "json",
+                    Loc::Name(NameLoc::Cookie(_)) => "cookie",
+                    _ => "header",
+                };
+                return format!("name:{of}:{}", self.name.strip_prefix("name:").unwrap_or(&self.name));
+            }
+        };
+        format!("{kind}:{}", self.name)
+    }
+
     /// The name a session rule knows this parameter by: JSON values go by their last key.
     pub(crate) fn session_name(&self) -> &str {
         match self.kind {
