@@ -147,6 +147,14 @@ These use IDs from 100000, so they never clash with ZAP's.
   application/json`; the GET carries a random cache-buster parameter. Requests per endpoint: 7, or
   6 when there is no root field to misspell, at every strength.
 
+## Active script checks
+
+Besides these rules, a scan can run checks a person wrote in JavaScript (`scan script add
+--active`, `scan active --scripts`): a script describes requests and judges the answers, and
+the scanner builds, checks and sends every request as it does a rule's, through the same scope
+guard. They run only in a scan or policy that names them, never in an agent's. See
+[MANUAL.md](MANUAL.md#scripts).
+
 ## Opt-in rules
 
 Three rules are off unless asked for, because what they send can do harm: **40041 File Upload**

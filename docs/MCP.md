@@ -179,7 +179,11 @@ Some arguments need a person, so a command run for a tool call (the server sets
   `fuzz_run` with a `script:FILE` step in `process` or a `script:FILE` source in `payloads`
   (refused before the file is looked at), `fuzz_resume` of a stopped run whose `process` has a
   script step, and
-  `scan_enable` of a script check (`script:NAME`) that is off. `scan script add`, `scan script
+  `scan_enable` of a script check (`script:NAME`, or an active one, `active-script:NAME`) that
+  is off, `scan_active` with `scripts`, and `scan_policy_save` of a policy with script checks
+  (with `from` a person's policy that has some, give `scripts: "none"`). An agent's scan runs no
+  active script check even when a person's policy names one: its result lists the script as
+  skipped, and so it covers none of that script's findings. `scan script add`, `scan script
   test` and `scan script remove` are not tools at all. A script is code, so a person reads it
   and names it. What a person set still applies to an agent's requests, and `rules_list`,
   `scan_script_list`, `rules_test` with `rule` (a saved rule that is switched on; one a person
