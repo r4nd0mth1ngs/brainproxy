@@ -10,8 +10,8 @@ import { subTabActions } from "../nav";
 import { browserFlag, browserProgress, hasChromium, type BrowserList } from "./browserCrawl";
 import { ScanPolicies, usePolicies } from "./ScanPolicies";
 import { describe as describePolicy, optInReason, optInsLeftOut, policyFacts, policyOf, policyScanArgs, type RuleInfo } from "./scanPolicy";
-import { maxRiskLabel, passiveNote, SCRIPT_LIST_ARGS, type PassiveStats, type ScriptCheck } from "./scriptChecks.ts";
-import { AddScriptCheck, ScriptChecks } from "./ScriptChecks.tsx";
+import { maxRiskLabel, ofKind, passiveNote, scanScriptArgs, scriptFacts, SCRIPT_LIST_ARGS, type PassiveStats, type ScriptCheck } from "./scriptChecks.ts";
+import { ActiveScriptPicker, AddScriptCheck, ScriptChecks } from "./ScriptChecks.tsx";
 import { HOST_HEADER_TEST_TITLE, hostHeaderTestArgs, jobEndedText, sourcesToggle } from "./scanJobs.ts";
 
 export interface Job {
@@ -284,6 +284,7 @@ function ResultFacts({ kind, r }: { kind: string; r: Record<string, any> }) {
           ["Requests", `${r.requests} · ${r.rules} rules`],
           ["New findings", String(r.new_findings)],
           ...policyFacts(r),
+          ...scriptFacts(r),
           ...(r.pruned != null ? [["Pruned", `${r.pruned} attack requests that back no finding`] as [string, string]] : []),
           ...(r.prune_error ? [["Pruning stopped", `${r.prune_error} (the rest were kept)`] as [string, string]] : []),
         ]
@@ -349,6 +350,8 @@ const SCAN_DEFAULTS = {
   noXml: false,
   urlPath: false,
   noRules: false,
+  /** The ticked active script checks; a picked policy's to start with. */
+  scripts: [] as string[],
   noOob: false,
   /** `--host-header-test`: foreign Host values are a stated test. */
   hostHeaderTest: false,
@@ -570,6 +573,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
   const policyGone = !!f.policy && !!policies && !chosenPolicy;
   // Opt-in rules run only when named in Only rules or turned on in the policy: say which won't.
   const [activeRules] = usePoll<{ rules: RuleInfo[] }>(() => run(["scan", "rules", "--active"]), 300000);
+  const [scriptChecks] = usePoll<{ scripts: ScriptCheck[] }>(() => run(SCRIPT_LIST_ARGS), 30000, active);
   const optInsOff = optInsLeftOut(activeRules?.rules ?? [], f.rules, chosenPolicy && policyOf(chosenPolicy));
   // The JavaScript crawl needs a Chromium-based browser on this machine.
   const [browsers] = usePoll<BrowserList>(() => run(["browser", "list"]), 60000);
@@ -627,6 +631,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
                 ...opt("--rules", f.rules),
                 ...opt("--exclude-rules", f.excludeRules),
                 ...flag("--no-rules", f.noRules),
+                ...scanScriptArgs(f.scripts, chosenPolicy?.scripts ?? []),
                 ...opt("--checks", f.checks),
                 // End-of-life checks (outdated PHP, nginx, WordPress, ...) whatever the severity chosen.
                 ...(nucleiOn ? ["--checks", "nuclei,brainproxy", "--check-include-tags", "eol"] : []),
@@ -856,7 +861,11 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
             {text("History filter (SQL)", "where", "host = 'app.test' AND path LIKE '/api/%'", "Selects history rows to attack")}
             <label className="sc-field" title={chosenPolicy ? describePolicy(chosenPolicy) : "Saved in Scans › Policies: which rules run, at what strength and threshold"}>
               <span className="label">Policy</span>
-              <select className="input" value={f.policy} onChange={(e) => set({ policy: e.target.value, strength: e.target.value ? "" : "medium" })}>
+              <select className="input" value={f.policy} onChange={(e) => {
+                  const scripts = policies?.policies.find((x) => x.name === e.target.value)?.scripts ?? [];
+                  set({ policy: e.target.value, strength: e.target.value ? "" : "medium", scripts: [...scripts] });
+                }}
+              >
                 <option value="">none (every rule)</option>
                 {policyGone && <option value={f.policy}>{f.policy} (no longer saved)</option>}
                 {policies?.policies.map((x) => (
@@ -887,6 +896,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
                 .
               </p>
             )}
+            <ActiveScriptPicker scripts={scriptChecks?.scripts ?? []} names={f.scripts} pick={(scripts) => set({ scripts })} />
             {text("Checks", "checks", "nuclei, local, all, or a path", "Declarative checks to run as well")}
             {text("Check tags", "checkTags", "cve,exposure")}
             <label className="sc-field">
@@ -1016,7 +1026,7 @@ function Rules(p: { active: boolean; picked: Set<number>; setPicked: (s: Set<num
   const [filter, setFilter] = useState("");
   const [passive, refreshPassive] = usePoll<{ rules: Rule[]; sources: string[] }>(() => run(["scan", "rules"]), 15000, p.active);
   const [activeRules] = usePoll<{ rules: Rule[] }>(() => run(["scan", "rules", "--active"]), 60000, p.active);
-  const [scripts, refreshScripts] = usePoll<{ scripts: ScriptCheck[] }>(() => run(SCRIPT_LIST_ARGS), 15000, p.active && kind === "passive");
+  const [scripts, refreshScripts] = usePoll<{ scripts: ScriptCheck[] }>(() => run(SCRIPT_LIST_ARGS), 15000, p.active);
   const scriptsChanged = () => {
     refreshScripts();
     refreshPassive();
@@ -1137,7 +1147,7 @@ function Rules(p: { active: boolean; picked: Set<number>; setPicked: (s: Set<num
               ))}
             </div>
             <div className="toolbar-end">
-              <AddScriptCheck changed={scriptsChanged} />
+              <AddScriptCheck kind="passive" changed={scriptsChanged} />
               <button className="btn" disabled={busy} onClick={() => runPassive(false)}>
                 Run passive scan now
               </button>
@@ -1155,11 +1165,12 @@ function Rules(p: { active: boolean; picked: Set<number>; setPicked: (s: Set<num
                   Clear
                 </button>
               )}
+              <AddScriptCheck kind="active" changed={scriptsChanged} />
             </div>
           </>
         )}
       </div>
-      {kind === "passive" && <ScriptChecks scripts={scripts?.scripts ?? []} changed={scriptsChanged} />}
+      <ScriptChecks scripts={ofKind(scripts?.scripts ?? [], kind)} changed={scriptsChanged} />
       <DataTable rows={rows} columns={columns} rowKey={(r) => r.id} initialSort={{ key: "id", desc: false }} empty="No rules match." />
     </div>
   );

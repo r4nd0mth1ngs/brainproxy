@@ -3103,6 +3103,18 @@ button.chip {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.script-picker {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 4px 12px 8px;
+  border: 0;
+}
+.script-picker legend {
+  padding: 0 0 4px;
+}
 .script-dialog {
   width: min(640px, 100%);
   max-height: calc(100vh - 32px);

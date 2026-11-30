@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_POLICY, describe, effective, enabledCount, nameProblem, optInConfirm, optInReason, optInsLeftOut, policyFacts, policyScanArgs, saveCommand, setEnabled, setRule } from "./scanPolicy.ts";
+import { DEFAULT_POLICY, describe, effective, enabledCount, nameProblem, optInConfirm, optInReason, optInsLeftOut, policyFacts, policyOf, policyScanArgs, saveCommand, setEnabled, setRule } from "./scanPolicy.ts";
 
 test("a rule takes what it sets and the policy the rest", () => {
   const p = { ...DEFAULT_POLICY, strength: "high" as const, rules: { "40018": { threshold: "high" as const } } };
@@ -100,4 +100,12 @@ test("a scan's result says which policy applied and what it held back", () => {
   ]);
   assert.deepEqual(policyFacts({ below_threshold: { "1": 1 } }), [["Below threshold", "1 finding not raised"]]);
   assert.deepEqual(policyFacts({ skipped: [{ rule: 40013, reason: "it needs --auth with a login" }] }), [["Skipped rule 40013", "it needs --auth with a login"]]);
+});
+
+test("a policy keeps its script checks when it is edited, and has none unless given", () => {
+  const saved = { ...DEFAULT_POLICY, name: "p", rules_enabled: 1, rules_disabled: 0, scripts: ["mine"] };
+  assert.deepEqual(policyOf(saved).scripts, ["mine"]);
+  assert.deepEqual(JSON.parse(saveCommand("p", setRule(policyOf(saved), 40018, { strength: "high" })).stdin).scripts, ["mine"]);
+  assert.equal("scripts" in policyOf({ ...saved, scripts: [] }), false);
+  assert.equal("scripts" in policyOf(DEFAULT_POLICY), false);
 });
