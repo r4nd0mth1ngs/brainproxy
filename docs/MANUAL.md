@@ -1713,8 +1713,8 @@ With no environment chosen, none of this happens, and every byte goes out as it 
 the rules with variables. Those are left out wherever rules are applied, as for a name it
 doesn't have, with that reason in `skipped` (`rules list`, `proxy status`). Reports and redacted HAR files
 aren't made while it is there, as they can't know what to mask. Everything else works. `environment list` lists it
-with its `problem` and no variables, never what is stored. You can `environment remove` it (an agent can't,
-as for any environment a person made), and while it is there no secret variable set by an agent is used.
+with its `problem` and no variables, never what is stored. You can `environment remove` it (agents can't
+remove any environment), and while it is there no secret variable set by an agent is used.
 
 **In the fuzzer** the template is replaced, position by position, before payloads go in. A position's own value
 (`§{{user}}§`) is replaced. A payload never is, nor is a name made of text inside and outside a
