@@ -4,6 +4,7 @@
 // which won't) and the commands that change them. A secret's value never comes back from the CLI.
 
 import { withScheme } from "../api.ts";
+import { splitRaw } from "../ui/message.ts";
 
 /** A variable as `environment list` shows it. */
 export interface Variable {
@@ -40,6 +41,15 @@ export interface Environments {
 }
 
 export const find = (all: Environments | null, name: string): Environment | undefined => all?.environments.find((e) => e.name === name);
+
+/**
+ * The environment the dialog shows: the one chosen, or the first while none is. `latest` is what
+ * the last change answered, for one the list doesn't have yet (just made, or renamed).
+ */
+export function shownEnvironment(all: Environments | null, chosen: string, latest: Environment | null): Environment | undefined {
+  if (!chosen) return all?.environments[0];
+  return find(all, chosen) ?? (latest?.name === chosen ? latest : undefined);
+}
 
 /** How an environment is listed: one an agent changed last says so. */
 export const environmentLabel = (e: Environment) => (e.origin === "mcp" ? `${e.name} (changed by an agent)` : e.name);
@@ -81,6 +91,16 @@ export function splitVariables(text: string): { text: string; keep: boolean }[] 
  */
 export const targetToSend = (typed: string, environment: string): string =>
   environment && new RegExp(`^\\s*\\{\\{${NAME}\\}\\}`).test(typed) ? typed.trim() : withScheme(typed);
+
+/**
+ * Why an empty Host header can't be filled in from `target`, which starts with a variable: its
+ * value may be a whole URL, which isn't known here. Null when it can be, or there is none.
+ */
+export function emptyHostProblem(raw: string, target: string): string | null {
+  return /^host:[ \t]*\r?$/im.test(splitRaw(raw).head) && targetToSend(target, "any") === target.trim() && namesIn(target).length && !/:\/\//.test(target)
+    ? "Fill in the Host header: the target starts with a variable, so its host isn't known until it is sent"
+    : null;
+}
 
 /**
  * Why tabs sent together can't go to `targets`, when a variable is in any: they all go to the

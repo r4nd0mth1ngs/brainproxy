@@ -14,7 +14,7 @@ import { usePoll } from "../ui/usePoll";
 import { useActions } from "../ui/useActions.ts";
 import { subTabActions } from "../nav";
 import { EnvironmentPicker, useEnvironments } from "./Environments.tsx";
-import { previewNote, targetToSend } from "./environments.ts";
+import { emptyHostProblem, previewNote, targetToSend } from "./environments.ts";
 import {
   extractProblem,
   GENERATORS,
@@ -233,6 +233,8 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
     const to = targetToSend(target || guessTarget(raw), opts.environment);
     if (!to) return app.toast("Set a target (scheme://host[:port]) or a Host header", "error");
     if (!positions) return app.toast("Mark at least one payload position with §value§", "error");
+    const noHost = opts.environment && emptyHostProblem(raw, to);
+    if (noHost) return app.toast(noHost, "error");
     const used = sets.slice(0, needed);
     const problem = extractProblem(used, opts.extract, opts.maxRequests);
     if (problem) return app.toast(problem, "error");

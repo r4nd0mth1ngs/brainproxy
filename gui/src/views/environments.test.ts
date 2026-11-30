@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   describeValue,
+  emptyHostProblem,
   draftFrom,
   environmentLabel,
   environmentNameProblem,
@@ -12,6 +13,7 @@ import {
   removeQuestion,
   rulesNote,
   setArgs,
+  shownEnvironment,
   firstVariable,
   groupTargetProblem,
   splitVariables,
@@ -58,6 +60,16 @@ test("a target that starts with a variable gets no scheme, as its value may have
   // With no environment, and for anything else, as it always was.
   assert.equal(targetToSend("{{base}}", ""), "https://{{base}}");
   for (const e of ["", "staging"]) assert.deepEqual(["a.test:80", "http://{{host}}", "api.{{host}}", ""].map((t) => targetToSend(t, e)), ["http://a.test:80", "http://{{host}}", "https://api.{{host}}", ""]);
+});
+
+test("an empty Host isn't filled in from a variable that may be a whole URL", () => {
+  const blank = "GET /?q=§1§ HTTP/1.1\nHost: \nAccept: */*\n\n";
+  assert.ok(emptyHostProblem(blank, "{{base}}"));
+  assert.ok(emptyHostProblem(blank.replace(/\n/g, "\r\n"), " {{host}}:8080"));
+  // Known, or given, or nothing to fill in.
+  for (const target of ["https://{{host}}", "a.test", "https://a.test", "api.{{host}}"]) assert.equal(emptyHostProblem(blank, target), null, target);
+  assert.equal(emptyHostProblem(blank.replace("Host: ", "Host: {{host}}"), "{{base}}"), null);
+  assert.equal(emptyHostProblem("GET / HTTP/1.1\n\nHost: \n", "{{base}}"), null);
 });
 
 test("tabs sent together with a variable in a target need the same one", () => {
@@ -111,6 +123,21 @@ test("names are checked as the CLI checks them", () => {
   assert.equal(environmentNameProblem("staging", all), "There is an environment staging already.");
   for (const ok of ["a", "_a", "a.b-c_1"]) assert.equal(variableProblem({ ...NEW_VARIABLE, name: ok }), null, ok);
   for (const bad of ["", "1a", "a b", "-a", "a}}", "x".repeat(65)]) assert.ok(variableProblem({ ...NEW_VARIABLE, name: bad }), bad);
+});
+
+test("the dialog shows the one chosen, or nothing once it is gone", () => {
+  const first = { ...staging, name: "a" };
+  const two = { environments: [first, staging], in_use: null };
+  assert.equal(shownEnvironment(two, "", null)?.name, "a");
+  assert.equal(shownEnvironment(two, "staging", null), staging);
+  // Never another in its place, as an edit of it may be open.
+  assert.equal(shownEnvironment(two, "gone", null), undefined);
+  assert.equal(shownEnvironment(null, "", null), undefined);
+  // Just made or renamed: what the change answered, until the list has it.
+  const made = { ...staging, name: "made" };
+  assert.equal(shownEnvironment(two, "made", made), made);
+  assert.equal(shownEnvironment(two, "", made)?.name, "a");
+  assert.equal(shownEnvironment(two, "staging", { ...staging, variables: [] }), staging);
 });
 
 test("a secret needs a source and somewhere to go", () => {

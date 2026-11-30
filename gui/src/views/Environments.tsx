@@ -1,7 +1,7 @@
 // Environments in the app: the picker Replay and the Fuzzer have, which says what the chosen
 // one will replace, and the dialog that changes them. The logic is in environments.ts.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { run } from "../api";
 import { useApp } from "../store";
 import { confirm } from "../ui/Confirm";
@@ -17,7 +17,9 @@ import {
   NEW_VARIABLE,
   removeQuestion,
   setArgs,
+  shownEnvironment,
   variableProblem,
+  type Environment,
   type Environments as All,
   type Note,
   type Variable,
@@ -111,14 +113,28 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   const [edit, setEdit] = useState<{ environment: string; draft: VariableDraft } | null>(null);
   const draft = edit?.draft;
   const [busy, setBusy] = useState(false);
-  const environment = chosen ? find(all, chosen) : all?.environments[0];
-  const setDraft = (d: VariableDraft | null) => setEdit(d && environment ? { environment: edit?.environment ?? environment.name, draft: d } : null);
+  // Kept only until the list is read again, which has any later change.
+  const [latest, setLatest] = useState<Environment | null>(null);
+  useEffect(() => setLatest(null), [all]);
+  const environment = shownEnvironment(all, chosen, latest);
+  // The field that had focus goes with the edit: without it, Escape wouldn't reach the dialog.
+  const editing = edit !== null;
+  useEffect(() => {
+    if (!editing && !dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
+  }, [editing]);
+  // Always for the environment shown, which stays the one shown: the list can change under it.
+  const open = (d: VariableDraft) => {
+    if (!environment) return;
+    setChosen(environment.name);
+    setEdit({ environment: environment.name, draft: d });
+  };
 
   /** Runs one change, then reads the environments again. */
   const change = async (args: string[], env?: Record<string, string>) => {
     setBusy(true);
-    const done = await exec<{ host_warning?: string }>(args, { env });
+    const done = await exec<{ environment?: Environment; host_warning?: string }>(args, { env });
     setBusy(false);
+    if (done?.environment) setLatest(done.environment);
     refresh();
     if (done?.host_warning) app.toast(done.host_warning, "error");
     return done !== undefined;
@@ -206,9 +222,14 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
                 <span className="mono env-value" title={v.secret ? undefined : v.value}>
                   {describeValue(v)}
                 </span>
+                {v.origin === "mcp" && (
+                  <span className="muted small" title="Rules that use it have the Host they write checked on every request, as an agent's rules do">
+                    set by an agent
+                  </span>
+                )}
                 {v.problem && <span className="warn-text small">{v.problem}</span>}
                 <span className="grow" />
-                <button className="btn small" aria-label={`Edit ${v.name}`} disabled={busy} onClick={() => setDraft(draftFrom(v))}>
+                <button className="btn small" aria-label={`Edit ${v.name}`} disabled={busy} onClick={() => open(draftFrom(v))}>
                   Edit
                 </button>
                 <button className="btn small" aria-label={`Remove ${v.name}`} disabled={busy} onClick={() => unset(v)}>
@@ -223,7 +244,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
           <VariableFields draft={draft} set={set} />
         ) : (
           environment && (
-            <button className="btn" disabled={busy} onClick={() => setDraft(NEW_VARIABLE)}>
+            <button className="btn" disabled={busy} onClick={() => open(NEW_VARIABLE)}>
               Add a variable
             </button>
           )
@@ -232,7 +253,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
           <div className="toolbar-end">
             {draft && (
               <>
-                <button className="btn" disabled={busy} onClick={() => setDraft(null)}>
+                <button className="btn" disabled={busy} onClick={() => setEdit(null)}>
                   Cancel
                 </button>
                 <button className="btn primary" disabled={busy || !!problem} title={problem ?? undefined} onClick={save}>
