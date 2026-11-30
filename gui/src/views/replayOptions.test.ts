@@ -332,18 +332,11 @@ test("a tab's environment is sent, shown and saved, but not with what is sent as
   assert.deepEqual(optionArgs({ ...typed, http2: true }, "http"), ["--http2", "--environment=staging"]);
 });
 
-test("auto URL-encode leaves the chosen environment's names for the CLI to replace", () => {
-  const environments = {
-    environments: [{ name: "staging", in_use: false, origin: "gui", updated: "", variables: [{ name: "user", secret: false, value: "a" }] }],
-    in_use: null,
-  };
-  const raw = "GET /{{user}}?q={{7*7}}&c={{config}} HTTP/1.1\n\n";
-  const text = (options: object, known: typeof environments | null = environments) => requestToSend(raw, { autoEncode: true, options, environments: known }).text.split(" ")[1];
-  const encoded = "%7B%7B7*7%7D%7D&c=%7B%7Bconfig%7D%7D";
-  // Without one, as it was before there were any.
-  assert.equal(text({}), `/%7B%7Buser%7D%7D?q=${encoded}`);
-  assert.equal(text({ environment: "staging" }), `/{{user}}?q=${encoded}`);
-  // Not read yet, or gone: no name is lost, and the CLI says if there is no such environment.
-  assert.equal(text({ environment: "staging" }, null), "/{{user}}?q=%7B%7B7*7%7D%7D&c={{config}}");
-  assert.equal(text({ environment: "staging", verbatim: true }), "/{{user}}?q={{7*7}}&c={{config}}");
+test("auto URL-encode leaves names for the CLI to replace or refuse", () => {
+  const raw = "GET /{{user}}?q={{7*7}}&c={{config}}&l={{{{user}}}} HTTP/1.1\n\n";
+  const text = (options: object) => requestToSend(raw, { autoEncode: true, options }).text.split(" ")[1];
+  // Without an environment, as it was before there were any.
+  assert.equal(text({}), "/%7B%7Buser%7D%7D?q=%7B%7B7*7%7D%7D&c=%7B%7Bconfig%7D%7D&l=%7B%7B%7B%7Buser%7D%7D%7D%7D");
+  assert.equal(text({ environment: "staging" }), "/{{user}}?q=%7B%7B7*7%7D%7D&c={{config}}&l=%7B%7Buser%7D%7D");
+  assert.equal(text({ environment: "staging", verbatim: true }), "/{{user}}?q={{7*7}}&c={{config}}&l={{{{user}}}}");
 });

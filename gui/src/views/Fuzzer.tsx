@@ -14,7 +14,7 @@ import { usePoll } from "../ui/usePoll";
 import { useActions } from "../ui/useActions.ts";
 import { subTabActions } from "../nav";
 import { EnvironmentPicker, useEnvironments } from "./Environments.tsx";
-import { previewNote } from "./environments.ts";
+import { previewNote, targetToSend } from "./environments.ts";
 import {
   extractProblem,
   GENERATORS,
@@ -230,7 +230,7 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
   };
 
   const start = async () => {
-    const to = withScheme(target || guessTarget(raw));
+    const to = targetToSend(target || guessTarget(raw), opts.environment);
     if (!to) return app.toast("Set a target (scheme://host[:port]) or a Host header", "error");
     if (!positions) return app.toast("Mark at least one payload position with §value§", "error");
     const used = sets.slice(0, needed);
@@ -316,7 +316,7 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
           refresh={refreshEnvironments}
           value={opts.environment}
           onChange={(name) => opt("environment", name)}
-          note={previewNote(environments, opts.environment, [binary ? splitRaw(raw).head : raw, target], withScheme(target || guessTarget(raw)), M)}
+          note={previewNote(environments, opts.environment, [binary ? splitRaw(raw).head : raw, target], targetToSend(target || guessTarget(raw), opts.environment), M)}
           title="Whose variables replace {{name}} in the template, never in payloads. With none, it is sent as it is."
         />
         <span className="grow" />

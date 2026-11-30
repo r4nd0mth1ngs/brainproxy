@@ -50,7 +50,7 @@ import {
   type TestWhat,
 } from "./matchReplace.ts";
 import { EnvironmentPicker, useEnvironments } from "./Environments.tsx";
-import { rulesNote, undefinedNote, type RuleUndefined } from "./environments.ts";
+import { rulesNote } from "./environments.ts";
 import { presetArgs, presetLabel, presetNote, type Preset, type PresetAdded } from "./rulePresets.ts";
 
 const GROUPS = ["Request", "Response", "WebSocket"];
@@ -68,9 +68,6 @@ export function MatchReplace() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [skipped, setSkipped] = useState<Skipped[]>([]);
   const [failures, setFailures] = useState<Failure[]>([]);
-  // The environment the rules use, as their list was read, and the names each doesn't find in it.
-  const [listedWith, setListedWith] = useState<string | null>(null);
-  const [undefinedNames, setUndefinedNames] = useState<RuleUndefined[]>([]);
   const [environments, refreshEnvironments] = useEnvironments();
   // Each rule's revision, which an edit passes so a rule changed elsewhere meanwhile isn't overwritten.
   const [revisions, setRevisions] = useState<Record<string, string>>({});
@@ -86,8 +83,6 @@ export function MatchReplace() {
     setSkipped(d.skipped ?? []);
     setFailures(d.failures ?? []);
     setRevisions(d.revisions ?? {});
-    setListedWith(d.environment ?? null);
-    setUndefinedNames(d.undefined_variables ?? []);
     if (d.host_warning) app.toast(d.host_warning, "error");
   };
   const apply = async (args: string[], input?: string) => {
@@ -126,7 +121,8 @@ export function MatchReplace() {
     if (stamp !== null) read.current = stamp;
   }, [stamp]);
   const chooseEnvironment = async (name: string) => {
-    await exec(name ? ["environment", "use", "--", name] : ["environment", "use", "--none"]);
+    const d = await exec<{ host_warning?: string }>(name ? ["environment", "use", "--", name] : ["environment", "use", "--none"]);
+    if (d?.host_warning) app.toast(d.host_warning, "error");
     refreshEnvironments();
   };
   const preset = presets.find((p) => p.name === presetName);
@@ -183,8 +179,6 @@ export function MatchReplace() {
         if (why) return <span className="warn-text" title={why}>{describeReplace(r)}: not applied ({why})</span>;
         const failed = failureNote(r, failures);
         if (failed) return <span className="warn-text" title={failed}>{describeReplace(r)}: {failed}</span>;
-        const missing = undefinedNote(r.id, undefinedNames, listedWith);
-        if (missing) return <span className="warn-text" title={missing}>{describeReplace(r)}: {missing}</span>;
         if (r.replacer === "script") return <span title={`${r.script?.file ?? ""}\nsha256 ${r.script?.sha256 ?? ""}`}>{describeReplace(r)}</span>;
         return r.replace && r.action !== "remove" ? <span className="mono">{r.replace}</span> : <span className="muted">{describeReplace(r)}</span>;
       },
@@ -281,8 +275,6 @@ interface Listed {
   skipped?: Skipped[];
   failures?: Failure[];
   revisions?: Record<string, string>;
-  environment?: string | null;
-  undefined_variables?: RuleUndefined[];
   host_warning?: string;
 }
 

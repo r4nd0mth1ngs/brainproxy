@@ -20,6 +20,7 @@ import {
   variableProblem,
   type Environments as All,
   type Note,
+  type Variable,
   type VariableDraft,
 } from "./environments.ts";
 
@@ -99,26 +100,32 @@ interface DialogProps {
 }
 
 function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogProps) {
+  const app = useApp();
   const exec = useRunner();
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
   const [chosen, setChosen] = useState(start);
   const [name, setName] = useState("");
-  const [draft, setDraft] = useState<VariableDraft | null>(null);
+  // With the environment it was opened in, which may be renamed or removed elsewhere meanwhile:
+  // it is saved there or not at all.
+  const [edit, setEdit] = useState<{ environment: string; draft: VariableDraft } | null>(null);
+  const draft = edit?.draft;
   const [busy, setBusy] = useState(false);
-  const environment = find(all, chosen) ?? all?.environments[0];
+  const environment = chosen ? find(all, chosen) : all?.environments[0];
+  const setDraft = (d: VariableDraft | null) => setEdit(d && environment ? { environment: edit?.environment ?? environment.name, draft: d } : null);
 
   /** Runs one change, then reads the environments again. */
   const change = async (args: string[], env?: Record<string, string>) => {
     setBusy(true);
-    const done = await exec(args, { env });
+    const done = await exec<{ host_warning?: string }>(args, { env });
     setBusy(false);
     refresh();
+    if (done?.host_warning) app.toast(done.host_warning, "error");
     return done !== undefined;
   };
   const show = (n: string) => {
     setChosen(n);
-    setDraft(null);
+    setEdit(null);
   };
   const nameProblem = environmentNameProblem(name, all);
   const create = async () => {
@@ -144,23 +151,29 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   };
   const problem = draft && variableProblem(draft);
   const save = async () => {
-    if (!environment || !draft || problem) return;
-    const { args, env } = setArgs(environment.name, draft);
-    if (await change(args, env)) setDraft(null);
+    if (!edit || problem) return;
+    const { args, env } = setArgs(edit.environment, edit.draft);
+    if (await change(args, env)) setEdit(null);
   };
-  const set = (patch: Partial<VariableDraft>) => draft && setDraft({ ...draft, ...patch });
+  const set = (patch: Partial<VariableDraft>) => setEdit((e) => e && { ...e, draft: { ...e.draft, ...patch } });
+  // A stored secret can't be read back, so it can't be put back either.
+  const unset = async (v: Variable) => {
+    if (!environment) return;
+    if (v.stored && !(await confirm("Remove variable", `Remove ${v.name} and the value stored for it? It can't be recovered.`, "Remove", "Cancel"))) return;
+    await change(["environment", "unset", "--", environment.name, v.name]);
+  };
 
   return (
-    <div className="confirm-backdrop" onKeyDown={(e) => e.key === "Escape" && !busy && close()}>
+    <div className="confirm-backdrop" onKeyDown={(e) => e.key === "Escape" && !busy && (edit ? setEdit(null) : close())}>
       <div ref={dialog} className="confirm-dialog rule-dialog" role="dialog" aria-modal="true" aria-labelledby="environments-title">
         <h2 id="environments-title">Environments</h2>
         <p>
-          With an environment chosen, <code>{"{{name}}"}</code> is replaced by its variable's value, once. A name it doesn't have is left as it is; <code>{"{{{{name}}}}"}</code> sends{" "}
-          <code>{"{{name}}"}</code> itself. Payloads are never changed.
+          With an environment chosen, <code>{"{{name}}"}</code> is replaced by its variable's value, once. With a name it doesn't have, nothing is sent; <code>{"{{{{name}}}}"}</code> sends{" "}
+          <code>{"{{name}}"}</code> itself, whatever the name. Other braces and payloads are never changed.
         </p>
         <div className="toolbar rule-dialog-row">
-          <select className="input" aria-label="Environment to change" value={environment?.name ?? ""} disabled={busy || !environment} onChange={(e) => show(e.target.value)}>
-            {!environment && <option value="">No environments yet</option>}
+          <select className="input" aria-label="Environment to change" value={environment?.name ?? ""} disabled={busy || !all?.environments.length} onChange={(e) => show(e.target.value)}>
+            {!environment && <option value="">{chosen ? `${chosen} (missing)` : "No environments yet"}</option>}
             {all?.environments.map((e) => (
               <option key={e.name} value={e.name}>
                 {environmentLabel(e)}
@@ -198,7 +211,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
                 <button className="btn small" aria-label={`Edit ${v.name}`} disabled={busy} onClick={() => setDraft(draftFrom(v))}>
                   Edit
                 </button>
-                <button className="btn small" aria-label={`Remove ${v.name}`} disabled={busy} onClick={() => change(["environment", "unset", "--", environment.name, v.name])}>
+                <button className="btn small" aria-label={`Remove ${v.name}`} disabled={busy} onClick={() => unset(v)}>
                   Remove
                 </button>
               </div>
@@ -268,7 +281,7 @@ function VariableFields({ draft, set }: { draft: VariableDraft; set: (patch: Par
             type="password"
             autoComplete="off"
             aria-label="Secret value"
-            placeholder={draft.kept ? "stored; leave empty to keep it" : "kept in the project file, and never shown again"}
+            placeholder={draft.kept && draft.kept === draft.name.trim() ? "stored; leave empty to keep it" : "kept in the project file, and never shown again"}
             value={draft.secret}
             onChange={(e) => set({ secret: e.target.value })}
           />

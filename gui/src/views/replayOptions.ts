@@ -5,7 +5,7 @@
 // With their extensions, so the tests can load these modules.
 import { splitRaw } from "../ui/message.ts";
 import { autoEncodeRequest } from "../ui/urlencode.ts";
-import { find, splitVariables, type Environments } from "./environments.ts";
+import { splitVariables } from "./environments.ts";
 
 export interface ReplayOptions {
   /** `--http2`: ALPN h2 for https, prior knowledge for http. */
@@ -276,16 +276,15 @@ export function crlfBody(raw: string): string {
  * breaks are written as CRLF here (the editor holds only \n there) and auto URL-encode is
  * skipped. Otherwise the CLI turns the head's line breaks into CRLF and fixes Content-Length.
  * Either way the body is as the editor holds it (an unedited one keeps its bytes), unless
- * "CRLF body" is on. With an environment chosen, the names it replaces aren't encoded
- * (`environments` says which those are): the CLI wouldn't find them.
+ * "CRLF body" is on. With an environment chosen, names in double braces aren't encoded:
+ * the CLI wouldn't find them.
  */
 export function requestToSend(
   raw: string,
-  o: { binary?: boolean; autoEncode: boolean; options?: Partial<ReplayOptions>; environments?: Environments | null },
+  o: { binary?: boolean; autoEncode: boolean; options?: Partial<ReplayOptions> },
 ): { text: string; encoded: number } {
   const f = withDefaults(o.options);
-  const name = chosenEnvironment(f);
-  const split = name ? (text: string) => splitVariables(text, find(o.environments ?? null, name)) : undefined;
+  const split = chosenEnvironment(f) ? splitVariables : undefined;
   const out = sendsAsTyped(f) ? { text: crlfHead(raw), encoded: 0 } : o.autoEncode ? autoEncodeRequest(raw, split) : { text: raw, encoded: 0 };
   if (f.crlfBody && !o.binary) out.text = crlfBody(out.text);
   return out;

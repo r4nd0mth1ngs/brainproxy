@@ -12,8 +12,10 @@ import {
   removeQuestion,
   rulesNote,
   setArgs,
+  firstVariable,
+  groupTargetProblem,
   splitVariables,
-  undefinedNote,
+  targetToSend,
   VALUE_ENV,
   variableProblem,
   type Environment,
@@ -41,14 +43,27 @@ test("names are found as the CLI finds them", () => {
   assert.deepEqual(namesIn("{{{{a}}"), ["a"]);
 });
 
-test("auto URL-encode keeps the environment's names and nothing else", () => {
-  const kept = (text: string, e?: Environment) => splitVariables(text, e).filter((p) => p.keep).map((p) => p.text);
-  const text = "/{{user}}?q={{7*7}}&c={{config}}&l={{{{user}}}}&m={{{{config}}}}";
-  assert.deepEqual(kept(text, staging), ["{{user}}", "{{{{user}}}}"]);
-  // Not known yet what it holds: no name is lost.
-  assert.deepEqual(kept(text), ["{{user}}", "{{config}}", "{{{{user}}}}", "{{{{config}}}}"]);
-  for (const e of [staging, undefined]) assert.equal(splitVariables(text, e).map((p) => p.text).join(""), text);
-  assert.deepEqual(splitVariables("", staging), []);
+test("auto URL-encode keeps every name, and encodes one to be sent as itself", () => {
+  const text = "/{{user}}?q={{7*7}}&c={{config}}&l={{{{user}}}}";
+  assert.deepEqual(splitVariables(text).filter((p) => p.keep).map((p) => p.text), ["{{user}}", "{{config}}"]);
+  assert.equal(splitVariables(text).map((p) => p.text).join(""), "/{{user}}?q={{7*7}}&c={{config}}&l={{user}}");
+  assert.deepEqual(splitVariables("{{{{user}}}}"), [{ text: "{{user}}", keep: false }]);
+  assert.deepEqual(splitVariables(""), []);
+  assert.deepEqual([firstVariable("{{7*7}} {{{{a}}}} {{b}}"), firstVariable("{{7*7}}")], ["{{{{a}}}}", undefined]);
+});
+
+test("a target that starts with a variable gets no scheme, as its value may have one", () => {
+  assert.equal(targetToSend(" {{base}} ", "staging"), "{{base}}");
+  assert.equal(targetToSend("{{host}}:8080", "staging"), "{{host}}:8080");
+  // With no environment, and for anything else, as it always was.
+  assert.equal(targetToSend("{{base}}", ""), "https://{{base}}");
+  for (const e of ["", "staging"]) assert.deepEqual(["a.test:80", "http://{{host}}", "api.{{host}}", ""].map((t) => targetToSend(t, e)), ["http://a.test:80", "http://{{host}}", "https://api.{{host}}", ""]);
+});
+
+test("tabs sent together with a variable in a target need the same one", () => {
+  assert.equal(groupTargetProblem(["{{a}}", "{{a}}"]), null);
+  assert.equal(groupTargetProblem(["https://a.test", "https://b.test"]), null);
+  for (const targets of [["{{a}}", "{{b}}"], ["https://a.test", "{{a}}"], ["{{a}}", "{{a}}/"]]) assert.ok(groupTargetProblem(targets), targets.join());
 });
 
 test("a preview says what is replaced, what isn't and what is wrong", () => {
@@ -74,7 +89,7 @@ test("the picker's note is about what will be sent", () => {
   assert.deepEqual(note("{{user}} {{token}}"), { text: "Replaces {{user}}, {{token}}", title: "user\ntoken", warn: false });
   assert.equal(note("{{7*7}}")?.text, "No variables in this request");
   const missing = note("{{user}}{{tokn}}");
-  assert.ok(missing?.warn && missing.text === "Not in staging, sent as typed: {{tokn}}");
+  assert.ok(missing?.warn && missing.text === "Not in staging, so it won't be sent: {{tokn}}" && missing.title?.includes("{{{{tokn}}}}"));
   assert.ok(note("{{broken}}{{tokn}}")?.text.startsWith("broken: environment variable"));
   const gone = note("{{user}}", "qa");
   assert.ok(gone?.warn && gone.text === "There is no environment qa");
@@ -86,11 +101,8 @@ test("rules say which environment they use and what they don't find in it", () =
   assert.deepEqual(rulesNote(none, "{{user}}"), { text: "No environment in use: {{user}} written as typed", warn: true });
   assert.equal(rulesNote(none, "x")?.warn, false);
   assert.equal(rulesNote(all, "{{user}}")?.warn, false);
-  assert.equal(rulesNote(all, "{{nope}}")?.text, "Not in staging, written as typed: {{nope}}");
+  assert.equal(rulesNote(all, "{{nope}}")?.text, "Not in staging, so the rule isn't applied: {{nope}}");
   assert.ok(rulesNote(all, "{{broken}}")?.text.endsWith("the rule isn't applied"));
-  const listed = [{ id: 3, names: ["a", "b"] }];
-  assert.equal(undefinedNote(3, listed, "staging"), "{{a}}, {{b}} not in staging, written as typed");
-  assert.equal(undefinedNote(4, listed, "staging"), null);
 });
 
 test("names are checked as the CLI checks them", () => {
@@ -109,7 +121,10 @@ test("a secret needs a source and somewhere to go", () => {
   const stored = { ...env, kind: "stored" as const, env: "" };
   assert.ok(variableProblem(stored)?.includes("value"));
   assert.equal(variableProblem({ ...stored, secret: "s" }), null);
-  assert.equal(variableProblem({ ...stored, kept: true }), null);
+  assert.equal(variableProblem({ ...stored, kept: "t" }), null);
+  // Under another name there is no value to keep.
+  assert.ok(variableProblem({ ...stored, name: "u", kept: "t" })?.includes("only t's is kept"));
+  assert.equal(variableProblem({ ...stored, name: "u", secret: "s", kept: "t" }), null);
 });
 
 test("a secret's value is passed in the environment, never as an argument", () => {
@@ -120,7 +135,7 @@ test("a secret's value is passed in the environment, never as an argument", () =
   assert.deepEqual(env, { [VALUE_ENV]: "hunter2 " });
   assert.ok(!args.join(" ").includes("hunter2"));
   // Left empty, the stored value stays and only where it goes changes.
-  assert.deepEqual(setArgs("staging", { ...d, secret: "", kept: true }), { args: ["environment", "set", ...where, "--", "staging", "t"] });
+  assert.deepEqual(setArgs("staging", { ...d, secret: "", kept: "t" }), { args: ["environment", "set", ...where, "--", "staging", "t"] });
   assert.deepEqual(setArgs("staging", { ...d, kind: "env", env: " API " }), { args: ["environment", "set", "--secret-env=API", ...where, "--", "staging", "t"] });
   // A value is as typed, whatever it looks like; one typed before the kind was changed isn't sent.
   assert.deepEqual(setArgs("staging", { ...d, kind: "value", value: "--none " }), { args: ["environment", "set", "--", "staging", "t", "--none "] });
@@ -134,7 +149,7 @@ test("a secret is shown and edited without its value", () => {
   assert.deepEqual(draftFrom(staging.variables[0]), { ...NEW_VARIABLE, name: "user", value: "alice" });
   assert.deepEqual(draftFrom(token), { ...NEW_VARIABLE, name: "token", kind: "env", env: "API_TOKEN", origins: "https://app.test", header: "Authorization" });
   const d = draftFrom(kept);
-  assert.ok(d.kind === "stored" && d.kept && d.secret === "" && variableProblem(d) === null);
+  assert.ok(d.kind === "stored" && d.kept === "kept" && d.secret === "" && variableProblem(d) === null);
 });
 
 test("what is listed and removed says who changed it and what goes with it", () => {

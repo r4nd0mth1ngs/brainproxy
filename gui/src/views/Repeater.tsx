@@ -11,7 +11,7 @@ import { useActions, useKeyLabel, withKey } from "../ui/useActions.ts";
 import { define } from "../ui/actions.ts";
 import { beginCall, closeQuestion, endCall, failureText, forgetTab, replayCalls, stopCall, tabSlot, useTabSlot } from "./replayCalls";
 import { EnvironmentPicker, useEnvironments } from "./Environments.tsx";
-import { namesIn, previewNote } from "./environments.ts";
+import { firstVariable, groupTargetProblem, previewNote, targetToSend } from "./environments.ts";
 import { activeLabels, chosenEnvironment, curlOptions, optionsProblem, requestToSend, sendArgs, sendsAsTyped, sentWithNote } from "./replayOptions";
 import { PocDialog } from "./PocDialog";
 import type { PocKind, PocSource } from "./poc.ts";
@@ -264,8 +264,7 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
   const environment = chosenEnvironment(options);
   // Something Send would replace, for what is made of the request without replacing it: its
   // values are the CLI's to write in, and a secret's never leaves it.
-  const [name] = environment ? namesIn(raw + target) : [];
-  const variable = name && `{{${name}}}`;
+  const variable = environment ? firstVariable(`${raw}\n${target}`) : undefined;
   const [sent, setSent] = useTabSlot(sentByTab, tab.key);
   const current = sent.list[sent.at];
   // The send in flight, so Stop can cancel it (a long timeout would otherwise hold the tab).
@@ -316,12 +315,12 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
   }, [addReplayEditor, commit]);
 
   const send = async () => {
-    const to = withScheme(guessTarget(raw, target));
+    const to = targetToSend(guessTarget(raw, target), environment);
     if (!to) return app.toast("Set a target (scheme://host[:port]) or a Host header", "error");
     const problem = optionsProblem(options);
     if (problem) return app.toast(problem, "error");
     setTarget(to);
-    const { text: sent, encoded } = requestToSend(raw, { binary: tab.binary, autoEncode, options, environments });
+    const { text: sent, encoded } = requestToSend(raw, { binary: tab.binary, autoEncode, options });
     const labels = activeLabels(options, "http");
     const key = tab.key;
     const id = beginCall(key, "replay-send");
@@ -349,7 +348,7 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
     if (variable) return app.toast(`Compare with baseline doesn't replace variables (${variable}): write the value in, or choose no environment`, "error");
     const problem = optionsProblem(options);
     if (problem) return app.toast(problem, "error");
-    const { text } = requestToSend(raw, { binary: tab.binary, autoEncode, options, environments });
+    const { text } = requestToSend(raw, { binary: tab.binary, autoEncode, options });
     setComparing(true);
     try {
       const v = await verifyFinding(tab.finding, { stdin: textBytes(text, tab.binary), project });
@@ -368,7 +367,7 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
     const problem = optionsProblem(options);
     if (problem) return app.toast(problem, "error");
     if (variable) app.toast(`The command has ${variable} as typed: variables aren't replaced in it`);
-    copyAsCurl(requestToSend(raw, { binary: tab.binary, autoEncode, options, environments }).text, withScheme(guessTarget(raw, target)), tab.binary, app.toast, curlOptions(options));
+    copyAsCurl(requestToSend(raw, { binary: tab.binary, autoEncode, options }).text, withScheme(guessTarget(raw, target)), tab.binary, app.toast, curlOptions(options));
   };
 
   // The request as Send would send it (but for its variables), for a proof-of-concept page;
@@ -376,7 +375,7 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
   const [poc, setPoc] = useState<{ kind: PocKind; source: PocSource } | null>(null);
   const openPoc = (kind: PocKind) => {
     if (variable) app.toast(`The page has ${variable} as typed: variables aren't replaced in it`);
-    setPoc({ kind, source: { raw: requestToSend(raw, { binary: tab.binary, autoEncode, options, environments }).text, target: withScheme(guessTarget(raw, target)), binary: tab.binary } });
+    setPoc({ kind, source: { raw: requestToSend(raw, { binary: tab.binary, autoEncode, options }).text, target: withScheme(guessTarget(raw, target)), binary: tab.binary } });
   };
 
   // The active tab is primary; checked HTTP tabs follow it in tab order.
@@ -393,8 +392,8 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
       return {
         tab: t,
         raw: source,
-        to: withScheme(guessTarget(source, t.key === tab.key ? target : t.target)),
-        ...requestToSend(source, { binary: t.binary, autoEncode, options, environments }),
+        to: targetToSend(guessTarget(source, t.key === tab.key ? target : t.target), environment),
+        ...requestToSend(source, { binary: t.binary, autoEncode, options }),
       };
     });
   // Why the group can't go: a tab without a target, or with another origin than the first
@@ -402,8 +401,10 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
   const groupProblem = (members: ReturnType<typeof groupMembers>, what: string): string | null => {
     const to = members[0].to;
     if (!to || members.some((m) => !m.to)) return "Set a target (scheme://host[:port]) or a Host header for every tab";
-    // Where a target with variables goes is known once they are replaced: the CLI checks it then.
-    if (!(environment && members.some((m) => namesIn(m.to).length))) try {
+    const named = environment && groupTargetProblem(members.map((m) => m.to));
+    if (named) return named;
+    // All one target with a variable: where it goes is known once the CLI replaces it.
+    if (!(environment && firstVariable(to))) try {
       const origin = new URL(to).origin;
       const other = members.find((m) => new URL(m.to).origin !== origin);
       if (other) return `${what} must have the same origin: ${origin} and ${new URL(other.to).origin}`;
@@ -640,7 +641,7 @@ function RepeaterTabView({ tab, grouped }: { tab: RepeaterTab; grouped: number[]
           refresh={refreshEnvironments}
           value={options.environment}
           onChange={(name) => setOptions({ environment: name })}
-          note={previewNote(environments, environment, [tab.binary ? splitRaw(raw).head : raw, target], withScheme(guessTarget(raw, target)))}
+          note={previewNote(environments, environment, [tab.binary ? splitRaw(raw).head : raw, target], targetToSend(guessTarget(raw, target), environment))}
           unavailable={sendsAsTyped(options) ? "Not used while this tab sends as typed (Options)" : undefined}
         />
         <label

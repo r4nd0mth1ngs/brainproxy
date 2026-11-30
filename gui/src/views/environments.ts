@@ -3,10 +3,14 @@
 // The CLI replaces them. This is what the app shows beforehand (which names will be replaced and
 // which won't) and the commands that change them. A secret's value never comes back from the CLI.
 
+import { withScheme } from "../api.ts";
+
 /** A variable as `environment list` shows it. */
 export interface Variable {
   name: string;
   secret: boolean;
+  /** Who set it last: gui, cli or mcp. */
+  origin?: string | null;
   /** An ordinary variable's value. */
   value?: string;
   /** A secret kept in the project file; otherwise it is read from `env`. */
@@ -52,23 +56,40 @@ export function namesIn(text: string): string[] {
   return [...out];
 }
 
+/** The first thing in `text` that an environment would replace, as written; undefined when there is nothing. */
+export const firstVariable = (text: string): string | undefined => tokens().exec(text)?.[0];
+
 /**
- * Splits `text` into what auto URL-encode may change and the names it mustn't: an encoded
- * `%7B%7Bname%7D%7D` is no variable. Only the environment's own names are kept, so any other
- * braces (a payload) are encoded as they are without an environment. While it isn't known what
- * it holds, every name is kept.
+ * Splits `text` into what auto URL-encode may change and what it mustn't: a name, encoded as
+ * `%7B%7Bname%7D%7D`, would be no variable, and one the environment doesn't have would be sent
+ * instead of refused. `{{{{name}}}}` means {{name}} itself, so that is what is encoded.
  */
-export function splitVariables(text: string, environment: Environment | undefined): { text: string; keep: boolean }[] {
+export function splitVariables(text: string): { text: string; keep: boolean }[] {
   const out: { text: string; keep: boolean }[] = [];
   let at = 0;
   for (const m of text.matchAll(tokens())) {
-    const name = m[1] ?? m[2];
-    if (environment && !environment.variables.some((v) => v.name === name)) continue;
-    out.push({ text: text.slice(at, m.index), keep: false }, { text: m[0], keep: true });
+    out.push({ text: text.slice(at, m.index), keep: false }, m[1] ? { text: `{{${m[1]}}}`, keep: false } : { text: m[0], keep: true });
     at = m.index + m[0].length;
   }
   out.push({ text: text.slice(at), keep: false });
   return out.filter((p) => p.text);
+}
+
+/**
+ * A typed target as it is passed to the CLI: with a scheme, unless it starts with a variable
+ * the chosen environment replaces, whose value may have one (the CLI takes https for one without).
+ */
+export const targetToSend = (typed: string, environment: string): string =>
+  environment && new RegExp(`^\\s*\\{\\{${NAME}\\}\\}`).test(typed) ? typed.trim() : withScheme(typed);
+
+/**
+ * Why tabs sent together can't go to `targets`, when a variable is in any: they all go to the
+ * first, and what the others' would be isn't known here. Null when they are the same, or none has one.
+ */
+export function groupTargetProblem(targets: string[]): string | null {
+  return targets.some((t) => namesIn(t).length) && targets.some((t) => t !== targets[0])
+    ? "Tabs sent together go to the first tab's target: with a variable in one, give every tab the same target"
+    : null;
 }
 
 /** What an environment does to a request: the names it has, the ones it doesn't, and what is wrong. */
@@ -129,23 +150,13 @@ export function previewNote(all: Environments | null, name: string, texts: strin
   const p = preview(environment, texts, target, marker);
   if (p.problems.length) return { text: p.problems[0], title: p.problems.join("\n"), warn: true };
   if (p.undefined.length) {
-    const names = p.undefined.map((n) => `{{${n}}}`).join(", ");
-    return { text: `Not in ${name}, sent as typed: ${names}`, title: `${name} has no variable with ${p.undefined.length === 1 ? "this name" : "these names"}, so it is left as it is.`, warn: true };
+    return { text: `Not in ${name}, so it won't be sent: ${listed(p.undefined)}`, title: `Add ${p.undefined.length === 1 ? "it" : "them"}, or write {{{{${p.undefined[0]}}}}} to send {{${p.undefined[0]}}} itself.`, warn: true };
   }
   if (!p.used.length) return { text: "No variables in this request", title: "Write {{name}} for a variable. {{{{name}}}} sends {{name}} itself.", warn: false };
-  return { text: `Replaces ${p.used.map((n) => `{{${n}}}`).join(", ")}`, title: p.used.join("\n"), warn: false };
+  return { text: `Replaces ${listed(p.used)}`, title: p.used.join("\n"), warn: false };
 }
 
-/** The undefined names of a rule, as `rules list` gives them, for its row. */
-export interface RuleUndefined {
-  id: number;
-  names: string[];
-}
-
-export function undefinedNote(id: number, all: RuleUndefined[], environment: string | null): string | null {
-  const names = all.find((u) => u.id === id)?.names ?? [];
-  return names.length ? `${names.map((n) => `{{${n}}}`).join(", ")} not in ${environment}, written as typed` : null;
-}
+const listed = (names: string[]) => names.map((n) => `{{${n}}}`).join(", ");
 
 /** What the rules' environment is, and what that means for the rule being written. */
 export function rulesNote(all: Environments | null, replace: string): Note | null {
@@ -153,14 +164,14 @@ export function rulesNote(all: Environments | null, replace: string): Note | nul
   const names = namesIn(replace);
   if (!all.in_use) {
     return names.length
-      ? { text: `No environment in use: ${names.map((n) => `{{${n}}}`).join(", ")} written as typed`, warn: true }
+      ? { text: `No environment in use: ${listed(names)} written as typed`, warn: true }
       : { text: "{{name}} in a replacement is written as typed", warn: false };
   }
   const environment = find(all, all.in_use);
   if (!environment) return null;
   const p = preview(environment, [replace], "");
   if (p.problems.length) return { text: `${p.problems[0]}: the rule isn't applied`, title: p.problems.join("\n"), warn: true };
-  if (p.undefined.length) return { text: `Not in ${all.in_use}, written as typed: ${p.undefined.map((n) => `{{${n}}}`).join(", ")}`, warn: true };
+  if (p.undefined.length) return { text: `Not in ${all.in_use}, so the rule isn't applied: ${listed(p.undefined)}`, warn: true };
   return { text: "A running proxy takes a change up within a second. Replay and the Fuzzer use their own environment, when they have one, for their rules too.", warn: false };
 }
 
@@ -184,16 +195,16 @@ export interface VariableDraft {
   /** Origins a secret may be sent to, separated by spaces, commas or line breaks. */
   origins: string;
   header: string;
-  /** The variable is a stored secret already, so its value can be left as it is. */
-  kept: boolean;
+  /** The name of the stored secret being edited: under that name, its value can be left as it is. */
+  kept: string;
 }
 
-export const NEW_VARIABLE: VariableDraft = { name: "", kind: "value", value: "", env: "", secret: "", origins: "", header: "", kept: false };
+export const NEW_VARIABLE: VariableDraft = { name: "", kind: "value", value: "", env: "", secret: "", origins: "", header: "", kept: "" };
 
 /** A variable as it is edited. A secret's value isn't known here, and isn't needed to keep it. */
 export function draftFrom(v: Variable): VariableDraft {
   if (!v.secret) return { ...NEW_VARIABLE, name: v.name, value: v.value ?? "" };
-  return { ...NEW_VARIABLE, name: v.name, kind: v.stored ? "stored" : "env", env: v.env ?? "", origins: (v.origins ?? []).join(" "), header: v.header ?? "", kept: !!v.stored };
+  return { ...NEW_VARIABLE, name: v.name, kind: v.stored ? "stored" : "env", env: v.env ?? "", origins: (v.origins ?? []).join(" "), header: v.header ?? "", kept: v.stored ? v.name : "" };
 }
 
 const list = (s: string) => s.split(/[\s,]+/).filter(Boolean);
@@ -204,7 +215,7 @@ export function variableProblem(d: VariableDraft): string | null {
   if (!new RegExp(`^${NAME}$`).test(name)) return "A variable's name has up to 64 letters, digits, _, - and ., and starts with a letter or _.";
   if (d.kind === "value") return null;
   if (d.kind === "env" && !d.env.trim()) return "Name the environment variable the secret is read from.";
-  if (d.kind === "stored" && !d.secret && !d.kept) return "Give the secret's value.";
+  if (d.kind === "stored" && !d.secret && d.kept !== name) return d.kept ? `Give the secret's value: only ${d.kept}'s is kept.` : "Give the secret's value.";
   return list(d.origins).length ? null : "Give the origins the secret may be sent to, such as https://app.example.com.";
 }
 
