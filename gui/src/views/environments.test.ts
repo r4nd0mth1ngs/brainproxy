@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   describeValue,
+  dialogChoices,
   emptyHostProblem,
   draftFrom,
   environmentLabel,
@@ -66,6 +67,8 @@ test("an empty Host isn't filled in from a variable that may be a whole URL", ()
   const blank = "GET /?q=§1§ HTTP/1.1\nHost: \nAccept: */*\n\n";
   assert.ok(emptyHostProblem(blank, "{{base}}"));
   assert.ok(emptyHostProblem(blank.replace(/\n/g, "\r\n"), " {{host}}:8080"));
+  // A URL after the variable says nothing of what the variable is.
+  assert.ok(emptyHostProblem(blank, "{{base}}/fetch?next=https://a.test"));
   // Known, or given, or nothing to fill in.
   for (const target of ["https://{{host}}", "a.test", "https://a.test", "api.{{host}}"]) assert.equal(emptyHostProblem(blank, target), null, target);
   assert.equal(emptyHostProblem(blank.replace("Host: ", "Host: {{host}}"), "{{base}}"), null);
@@ -185,4 +188,21 @@ test("what is listed and removed says who changed it and what goes with it", () 
   const q = removeQuestion(staging);
   assert.ok(q.startsWith("Remove staging and its 5 variables?") && q.includes("rules use it") && q.includes("can't be sent again"));
   assert.equal(removeQuestion({ ...staging, in_use: false, variables: [staging.variables[0]] }), "Remove staging and its variable?");
+});
+
+test("an environment that can't be read says so, and is never used", () => {
+  const unread: Environment = { ...staging, variables: [], problem: 'environment "staging": its stored variables can\'t be read' };
+  const broken = { environments: [unread], in_use: "staging" };
+  assert.equal(environmentLabel(unread), "staging (can't be read)");
+  const note = previewNote(broken, "staging", ["{{user}}"], "https://app.test");
+  assert.ok(note?.warn && note.text === "staging can't be read, so nothing will be sent" && note.title === unread.problem);
+  assert.ok(rulesNote(broken, "{{user}}")?.warn);
+});
+
+test("the dialog's picker lists the one shown before the list has it", () => {
+  const made = { ...staging, name: "made" };
+  assert.deepEqual(dialogChoices(all, made).map((e) => e.name), ["staging", "made"]);
+  assert.deepEqual(dialogChoices(all, staging).map((e) => e.name), ["staging"]);
+  assert.deepEqual(dialogChoices(all, undefined), all.environments);
+  assert.deepEqual(dialogChoices(null, made), [made]);
 });

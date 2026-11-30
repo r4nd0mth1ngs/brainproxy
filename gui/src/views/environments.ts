@@ -32,6 +32,8 @@ export interface Environment {
   origin: string | null;
   updated: string;
   variables: Variable[];
+  /** Why its variables can't be read (a newer build may have written them): then it has none here. */
+  problem?: string;
 }
 
 /** `environment list`. */
@@ -51,8 +53,17 @@ export function shownEnvironment(all: Environments | null, chosen: string, lates
   return find(all, chosen) ?? (latest?.name === chosen ? latest : undefined);
 }
 
-/** How an environment is listed: one an agent changed last says so. */
-export const environmentLabel = (e: Environment) => (e.origin === "mcp" ? `${e.name} (changed by an agent)` : e.name);
+/** How an environment is listed: one that can't be read, or that an agent changed last, says so. */
+export const environmentLabel = (e: Environment) => (e.problem ? `${e.name} (can't be read)` : e.origin === "mcp" ? `${e.name} (changed by an agent)` : e.name);
+
+/**
+ * What the dialog's picker lists: every environment, and the one shown when the list doesn't
+ * have it yet (just made or renamed), so the picker shows that one and not another.
+ */
+export const dialogChoices = (all: Environments | null, shown: Environment | undefined): Environment[] => {
+  const listed = all?.environments ?? [];
+  return shown && !listed.some((e) => e.name === shown.name) ? [...listed, shown] : listed;
+};
 
 // What the CLI replaces (crates/core/src/environment.rs): {{name}} with no spaces, and
 // {{{{name}}}}, which sends {{name}}. The longer form is tried first at each place.
@@ -89,15 +100,16 @@ export function splitVariables(text: string): { text: string; keep: boolean }[] 
  * A typed target as it is passed to the CLI: with a scheme, unless it starts with a variable
  * the chosen environment replaces, whose value may have one (the CLI takes https for one without).
  */
-export const targetToSend = (typed: string, environment: string): string =>
-  environment && new RegExp(`^\\s*\\{\\{${NAME}\\}\\}`).test(typed) ? typed.trim() : withScheme(typed);
+export const targetToSend = (typed: string, environment: string): string => (environment && startsWithVariable(typed) ? typed.trim() : withScheme(typed));
+
+const startsWithVariable = (target: string) => new RegExp(`^\\s*\\{\\{${NAME}\\}\\}`).test(target);
 
 /**
  * Why an empty Host header can't be filled in from `target`, which starts with a variable: its
  * value may be a whole URL, which isn't known here. Null when it can be, or there is none.
  */
 export function emptyHostProblem(raw: string, target: string): string | null {
-  return /^host:[ \t]*\r?$/im.test(splitRaw(raw).head) && targetToSend(target, "any") === target.trim() && namesIn(target).length && !/:\/\//.test(target)
+  return /^host:[ \t]*\r?$/im.test(splitRaw(raw).head) && startsWithVariable(target)
     ? "Fill in the Host header: the target starts with a variable, so its host isn't known until it is sent"
     : null;
 }
@@ -167,6 +179,7 @@ export function previewNote(all: Environments | null, name: string, texts: strin
   if (!name || !all) return null;
   const environment = find(all, name);
   if (!environment) return { text: `There is no environment ${name}`, title: "It was renamed or removed: choose another, or none.", warn: true };
+  if (environment.problem) return { text: `${name} can't be read, so nothing will be sent`, title: environment.problem, warn: true };
   const p = preview(environment, texts, target, marker);
   if (p.problems.length) return { text: p.problems[0], title: p.problems.join("\n"), warn: true };
   if (p.undefined.length) {
@@ -189,6 +202,7 @@ export function rulesNote(all: Environments | null, replace: string): Note | nul
   }
   const environment = find(all, all.in_use);
   if (!environment) return null;
+  if (environment.problem) return { text: `${all.in_use} can't be read, so rules with variables aren't applied`, title: environment.problem, warn: true };
   const p = preview(environment, [replace], "");
   if (p.problems.length) return { text: `${p.problems[0]}: the rule isn't applied`, title: p.problems.join("\n"), warn: true };
   if (p.undefined.length) return { text: `Not in ${all.in_use}, so the rule isn't applied: ${listed(p.undefined)}`, warn: true };

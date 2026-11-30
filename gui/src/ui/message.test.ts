@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markable, normalizeHead, templateBytes, withBody } from "./message.ts";
+import { fillHost, markable, normalizeHead, templateBytes, withBody } from "./message.ts";
 
 const MULTIPART = "POST /up HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=XX\r\n\r\n--XX\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--XX--\r\n";
 
@@ -27,4 +27,11 @@ test("binary templates send markers as UTF-8 and body bytes as they are", () => 
     [...new TextEncoder().encode("POST /up?id=§1§ HTTP/1.1\nHost: h\n\n"), 0x00, 0x01, 0x0d, 0x0a, 0xa7, 0xff],
   );
   assert.equal(markable(raw, true).split("§").length - 1, 2);
+});
+
+test("an empty Host is filled in from the target, and only in the head", () => {
+  assert.equal(fillHost("GET / HTTP/1.1\nHost: \nA: b\n\n", "https://a.test:8443/x"), "GET / HTTP/1.1\nHost: a.test:8443\nA: b\n\n");
+  assert.equal(fillHost("GET / HTTP/1.1\r\nHost:\r\n\r\nHost: \n", "a.test"), "GET / HTTP/1.1\r\nHost: a.test\r\n\r\nHost: \n");
+  assert.equal(fillHost("POST / HTTP/1.1\nHost: b.test\n\nHost: \n", "a.test"), "POST / HTTP/1.1\nHost: b.test\n\nHost: \n");
+  assert.equal(fillHost("GET / HTTP/1.1\nHost:", "a.test"), "GET / HTTP/1.1\nHost: a.test");
 });

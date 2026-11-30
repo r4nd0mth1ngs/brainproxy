@@ -7,7 +7,7 @@ import { bodyText, historyRequest, isBinary, MAX_BODY, rawResponse, run, withSch
 import { originOf, useApp } from "../store";
 import { DataTable, type Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
-import { markable, normalizeHead, splitRaw, templateBytes, withBody } from "../ui/message";
+import { fillHost, markable, normalizeHead, splitRaw, templateBytes, withBody } from "../ui/message";
 import { Menu, useMenu } from "../ui/Menu";
 import { Split } from "../ui/Split";
 import { usePoll } from "../ui/usePoll";
@@ -124,10 +124,6 @@ export function autoMark(raw: string, binary = false): string {
 }
 
 /** Fills an empty Host header (as in the blank template) from the target scheme://host[:port]. */
-export function fillHost(raw: string, target: string): string {
-  return raw.replace(/^(host:)[ \t]*(?=\r?\n|$)/im, `$1 ${target.replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "")}`);
-}
-
 export function FuzzerView() {
   const app = useApp();
   const [sub, setSub] = useState<"attack" | "results" | "runs">("attack");

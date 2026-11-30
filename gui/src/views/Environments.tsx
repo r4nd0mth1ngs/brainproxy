@@ -5,11 +5,12 @@ import { useEffect, useRef, useState } from "react";
 import { run } from "../api";
 import { useApp } from "../store";
 import { confirm } from "../ui/Confirm";
-import { useDialogFocus } from "../ui/dialogFocus";
+import { focusLost, useDialogFocus } from "../ui/dialogFocus";
 import { usePoll } from "../ui/usePoll";
 import { useRunner } from "../ui/useRunner";
 import {
   describeValue,
+  dialogChoices,
   draftFrom,
   environmentLabel,
   environmentNameProblem,
@@ -113,15 +114,15 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
   const [edit, setEdit] = useState<{ environment: string; draft: VariableDraft } | null>(null);
   const draft = edit?.draft;
   const [busy, setBusy] = useState(false);
-  // Kept only until the list is read again, which has any later change.
+  // Kept only until the list has it: a list read before the change was made doesn't.
   const [latest, setLatest] = useState<Environment | null>(null);
-  useEffect(() => setLatest(null), [all]);
+  useEffect(() => setLatest((l) => (l && find(all, l.name) ? null : l)), [all]);
   const environment = shownEnvironment(all, chosen, latest);
-  // The field that had focus goes with the edit: without it, Escape wouldn't reach the dialog.
-  const editing = edit !== null;
+  // Focus leaves with what had it (a field when the edit ends, a button that is now disabled),
+  // and without it Escape wouldn't reach the dialog. A question asked over it has focus itself.
   useEffect(() => {
-    if (!editing && !dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
-  }, [editing]);
+    if (focusLost(document.activeElement, document.body)) dialog.current?.focus({ preventScroll: true });
+  });
   // Always for the environment shown, which stays the one shown: the list can change under it.
   const open = (d: VariableDraft) => {
     if (!environment) return;
@@ -190,7 +191,7 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
         <div className="toolbar rule-dialog-row">
           <select className="input" aria-label="Environment to change" value={environment?.name ?? ""} disabled={busy || !all?.environments.length} onChange={(e) => show(e.target.value)}>
             {!environment && <option value="">{chosen ? `${chosen} (missing)` : "No environments yet"}</option>}
-            {all?.environments.map((e) => (
+            {dialogChoices(all, environment).map((e) => (
               <option key={e.name} value={e.name}>
                 {environmentLabel(e)}
                 {e.in_use ? " · used by rules" : ""}
@@ -214,7 +215,12 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
             Rename {environment?.name ?? ""}
           </button>
         </div>
-        {environment && (
+        {environment?.problem && (
+          <p className="warn-text" role="status">
+            {environment.problem}. Nothing that uses it is sent. Remove it, or open the project with the build that wrote it.
+          </p>
+        )}
+        {environment && !environment.problem && (
           <div className="env-variables">
             {environment.variables.map((v) => (
               <div key={v.name} className="row gap env-variable">
@@ -243,7 +249,8 @@ function EnvironmentsDialog({ all, refresh, start, onRenamed, close }: DialogPro
         {draft ? (
           <VariableFields draft={draft} set={set} />
         ) : (
-          environment && (
+          environment &&
+          !environment.problem && (
             <button className="btn" disabled={busy} onClick={() => open(NEW_VARIABLE)}>
               Add a variable
             </button>
