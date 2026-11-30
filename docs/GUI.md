@@ -356,7 +356,9 @@ app says beforehand what it will do. MANUAL.md ("Environments") has the rules.
   (`options.environment`, sent as `--environment` by `send`, a race and a group sent in order), the
   Fuzzer for its next attacks (`fuzz run --environment`). In Match & replace it is the
   one in use (`environment use NAME`, or `--none`), for a running proxy too. One that was renamed or
-  removed elsewhere stays chosen as *(missing)*, and sending with it fails. One an agent changed last says so.
+  removed elsewhere stays chosen as *(missing)*, and sending with it fails. One an agent changed last says so,
+  and one that can't be read (its `problem`) is listed as *(can't be read)*: the note says nothing will be
+  sent with it, and Manage… shows why and offers only Remove.
 - **What it will do:** `previewNote` finds the names in the request and target as the CLI does (in
   a fuzz template, position by position) and shows, in this order: a secret that can't be used (its
   `problem`, a target that isn't one of its origins, or a payload position), names the environment
@@ -374,12 +376,14 @@ app says beforehand what it will do. MANUAL.md ("Environments") has the rules.
   says so. *Compare with baseline* refuses a request with any, as `findings verify` takes no
   environment. WebSocket tabs have no picker. A race and a group sent in order go to
   the first tab's target, so when any tab's has a variable, all must be the same (`groupTargetProblem`).
+  When a Fuzzer target starts with a variable, an empty Host header has to be filled in (`emptyHostProblem`);
+  otherwise the app fills one in from the target, in the head only (`fillHost` in `ui/message.ts`).
 - **Manage…** runs `environment create`, `rename`, `remove` (after a confirmation), `set` and
   `unset`. A secret is either read from an environment variable the app was started with or stored in the project.
   Its value is typed in a password field, passed to `environment set --store-secret` in `BRAINPROXY_SECRET_VARIABLE`
   rather than as an argument, and never read back: the app shows dots, its source, and where
   it may go. Editing one with the field left empty keeps the value, under the same name. A variable being edited is
-  saved to the environment it was opened in, or not at all if that was renamed or removed meanwhile. Escape first cancels the edit, then closes the dialog. A variable an agent set last says so. Removing a stored secret asks
+  saved to the environment it was opened in, or not at all if that was renamed or removed meanwhile. Escape first cancels the edit, then closes the dialog, whose focus comes back to it when what had it goes away. One just made or renamed is shown in the picker before the list is read again (`dialogChoices`). A variable an agent set last says so. Removing a stored secret asks
   first.
 
 ### With and without the payload

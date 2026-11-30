@@ -1708,6 +1708,13 @@ rules it started with. `rules test` uses the one in use, or its own `--environme
 
 With no environment chosen, none of this happens, and every byte goes out as it always did.
 
+**One that can't be read** (a newer build wrote it, say) stops only what uses it: a `send` or
+`fuzz run` given it, a `rules test` that names it or tries a rule with a variable, and the rules with
+variables, which are left out with that reason in `skipped` (`rules list`, `proxy status`). Everything else
+works. `environment list` lists it with its `problem` and no variables, never what is stored. You can
+`environment remove` it (an agent can't, as for any environment a person made), and while it is there no
+secret variable set by an agent is used.
+
 **In the fuzzer** the template is replaced, position by position, before payloads go in. A position's own value
 (`§{{user}}§`) is replaced. A payload never is, nor is a name made of text inside and outside a
 position (`{{§user§}}`). A value that holds the marker is refused, since it would start a position: give
