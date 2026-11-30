@@ -213,6 +213,21 @@ pub(super) fn fractional_seconds(d: Duration) -> f64 {
     d.as_millis() as f64 / 1000.0
 }
 
+/// How long the answer took. In this crate's own tests, a server can say so itself (to every
+/// rule that uses [`check_timing`]), so that a rule's arithmetic is tested with exact times,
+/// whatever the machine running the test is doing.
+pub(super) fn answer_time(resp: &Response) -> Duration {
+    #[cfg(test)]
+    if let Some(ms) = resp.header(TEST_TOOK_MS).and_then(|v| v.parse().ok()) {
+        return Duration::from_millis(ms);
+    }
+    resp.duration
+}
+
+/// The header a test's server says it in, in milliseconds.
+#[cfg(test)]
+pub(super) const TEST_TOOK_MS: &str = "X-Test-Took-Ms";
+
 pub(super) struct Timed {
     /// The first request sent (asking for the high delay) and its value.
     pub first: Response,
@@ -265,7 +280,7 @@ async fn check_timing_once(
     while let Some(delay) = check.next_delay() {
         let value = payload(delay);
         let Ok(resp) = cx.send_payload(&value).await else { return TimingOutcome::Failed };
-        check.record(seconds(resp.duration));
+        check.record(seconds(answer_time(&resp)));
         if first.is_none() {
             first = Some((resp.clone(), value));
         }

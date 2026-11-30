@@ -343,10 +343,16 @@ those skips 40014. Prime and Spider never raise alerts themselves.
   its `randomblob(N)` with N up to 1 GB, which allocates that much on the database server.
   It counts rows in a recursive CTE instead, which holds no memory: it first finds how many
   rows a second the server counts (1 row, then 100,000 and ten times more up to 100 million,
-  until the answer is 0.4 s slower), then asks for whole seconds of counting and judges the
-  times with the same check as the sleep based rules (a tenth more work than asked, so every
-  answer takes at least as long). It tries 1, 3, 6 or all 12 contexts by strength (ZAP sends
-  nothing at low). A SQLite syntax error the payload provokes is reported as well.
+  until the answer is 0.4 s slower), then measures that again with the rows of the longest
+  delay. Anything else that delays a counting answer makes the rate look too low, and is a
+  smaller part of a longer answer, so the higher of the two rates is used. An answer that
+  took less than two thirds of the delay (beyond what one takes without the counting) doesn't
+  look like counting and ends it there, so the rate goes up about 1.65 times at most. Then it
+  asks for whole seconds of counting and judges the times with the same check as the sleep
+  based rules (a tenth more work than asked, so every answer should take at least as long).
+  It tries 1, 3, 6 or all 12 contexts by strength (ZAP sends nothing at low), with at most 14
+  requests for each, not counting any that are sent again (after a 429, for example). A
+  SQLite syntax error a calibration payload provokes is reported as well.
 - **HTTP Parameter Pollution (20014)** reports a link or form action on the answer that
   carries the injected parameter decoded (`?q=shoes&bp1a2b3c4d=zaproxy`): the application
   wrote the `&` into a URL unencoded. ZAP looks for the encoded payload as a parameter's
