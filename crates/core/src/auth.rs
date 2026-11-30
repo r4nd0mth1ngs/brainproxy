@@ -570,9 +570,10 @@ pub fn placeholder(profile: &str, kind: &str) -> String {
 
 pub(crate) const MARK: &str = "«auth:";
 
-/// Whether a parameter's value is a query key's placeholder, which is not for attacking.
+/// Whether a parameter's value is a query key's placeholder (or a secret variable's), which
+/// is not for attacking.
 pub(crate) fn is_query_key_placeholder(value: &str) -> bool {
-    value.starts_with(MARK) && value.contains(":query:")
+    (value.starts_with(MARK) && value.contains(":query:")) || value.starts_with(crate::environment::MARK)
 }
 
 #[derive(Clone)]

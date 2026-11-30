@@ -1005,6 +1005,10 @@ mod tests {
         assert_eq!(names, ["a", "b", "sig"], "a signer's slot stays attackable");
         let b = points(raw.as_bytes(), &opts).into_iter().find(|p| p.name == "b").unwrap();
         assert!(matches!(b.loc, Loc::Pair(2)));
+        // Nor is an environment's secret variable.
+        let raw = "GET /x?a=1&k=«auth::env:e:k» HTTP/1.1\r\nHost: h\r\n\r\n";
+        let names: Vec<String> = points(raw.as_bytes(), &opts).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["a"]);
     }
 
     #[test]

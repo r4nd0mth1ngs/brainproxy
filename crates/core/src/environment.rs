@@ -954,6 +954,14 @@ mod tests {
     }
 
     #[test]
+    fn what_looks_for_auth_placeholders_finds_a_secret_variables_too() {
+        assert!(MARK.starts_with(crate::auth::MARK));
+        // No profile's placeholder is one: a profile has a name.
+        assert!(!crate::auth::placeholder("env", "token").starts_with(MARK));
+        assert!(holds_secret(format!("X: {}", placeholder("e", "t")).as_bytes()));
+    }
+
+    #[test]
     fn a_secret_has_a_place_only_where_nothing_else_reads_it() {
         let at = |line: &str| line.find('S').unwrap();
         for (line, first) in [

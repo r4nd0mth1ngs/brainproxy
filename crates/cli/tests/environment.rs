@@ -1056,5 +1056,6 @@ fn replay_tabs_keep_the_name_of_their_environment() {
     assert_eq!(save(json!({"environment": "staging"})).code, 0);
     assert_eq!(env.ok(&["replay", "tabs", "list"])["tabs"][0]["options"], json!({"environment": "staging"}));
     assert!(save(json!({"environment": "a b"})).all.contains("can't be an environment's name"));
-    assert!(save(json!({"environment": "a", "verbatim": true})).all.contains("verbatim"));
+    // Both are kept, as the app keeps them: a tab that sends as typed doesn't use it.
+    assert_eq!(save(json!({"environment": "a", "verbatim": true})).code, 0);
 }

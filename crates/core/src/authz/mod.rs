@@ -1387,6 +1387,12 @@ mod tests {
         let only =
             String::from_utf8(strip_query_auth("GET /a?sig=«auth:k:sign:s» HTTP/1.1\r\n\r\n".as_bytes())).unwrap();
         assert!(only.starts_with("GET /a HTTP/1.1\r\n"), "{only}");
+        // An environment's secret variable is a credential too, and no profile's.
+        let secret = "GET /a?x=1&k=«auth::env:e:k» HTTP/1.1\r\nHost: a.test\r\nX-Key: «auth::env:e:k»\r\n\r\n";
+        assert!(has_credentials(secret.as_bytes(), []));
+        assert!(detect_owner(secret.as_bytes(), std::slice::from_ref(&key)).is_none());
+        let out = String::from_utf8(strip_auth(secret.as_bytes(), &[], &[])).unwrap();
+        assert_eq!(out, "GET /a?x=1 HTTP/1.1\r\nHost: a.test\r\n\r\n");
         let out = String::from_utf8(strip_auth(req.as_bytes(), std::slice::from_ref(&key), &["lang".into()])).unwrap();
         assert_eq!(out, "GET /a HTTP/1.1\r\nHost: a.test\r\nCookie: lang=en\r\nAccept: */*\r\n\r\n");
         let out = String::from_utf8(strip_auth(req.as_bytes(), &[key], &[])).unwrap();

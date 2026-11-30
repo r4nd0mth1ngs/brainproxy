@@ -183,9 +183,6 @@ impl TabOptions {
                 return Err("environment is for HTTP tabs".into());
             }
             brainproxy_core::environment::check_name(name).map_err(|e| e.to_string())?;
-            if self.verbatim {
-                return Err("a tab that sends as typed (verbatim) has no environment".into());
-            }
         }
         if let Some(t) = self.timeout.filter(|t| !(*t > 0.0 && *t <= MAX_TIMEOUT_SECS)) {
             return Err(format!("timeout must be above 0 and at most {MAX_TIMEOUT_SECS} seconds, not {t}"));
