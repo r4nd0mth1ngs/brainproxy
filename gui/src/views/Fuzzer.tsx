@@ -7,12 +7,14 @@ import { bodyText, historyRequest, isBinary, MAX_BODY, rawResponse, run, withSch
 import { originOf, useApp } from "../store";
 import { DataTable, type Column } from "../ui/DataTable";
 import { HttpView } from "../ui/HttpView";
-import { markable, normalizeHead, splitRaw, templateBytes, withBody } from "../ui/message";
+import { fillHost, markable, normalizeHead, splitRaw, templateBytes, withBody } from "../ui/message";
 import { Menu, useMenu } from "../ui/Menu";
 import { Split } from "../ui/Split";
 import { usePoll } from "../ui/usePoll";
 import { useActions } from "../ui/useActions.ts";
 import { subTabActions } from "../nav";
+import { EnvironmentPicker, useEnvironments } from "./Environments.tsx";
+import { emptyHostProblem, previewNote, targetToSend } from "./environments.ts";
 import {
   extractProblem,
   GENERATORS,
@@ -68,6 +70,8 @@ interface Options {
   encode: boolean;
   store: "all" | "matches" | "none";
   auth: string;
+  /** Whose variables replace {{name}} in the template (never in payloads). Empty: none. */
+  environment: string;
   http2: boolean;
   http3: boolean;
 }
@@ -84,6 +88,7 @@ const DEFAULTS: Options = {
   encode: true,
   store: "all",
   auth: "",
+  environment: "",
   http2: false,
   http3: false,
 };
@@ -116,11 +121,6 @@ export function autoMark(raw: string, binary = false): string {
     body = body.replace(/(^|&)([^=&\s]+=)([^&\s]*)/g, `$1$2${M}$3${M}`);
   }
   return line + (nl < 0 ? "" : head.slice(nl)) + (sep ? "\n\n" + body : "");
-}
-
-/** Fills an empty Host header (as in the blank template) from the target scheme://host[:port]. */
-export function fillHost(raw: string, target: string): string {
-  return raw.replace(/^(host:)[ \t]*(?=\r?\n|$)/im, `$1 ${target.replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "")}`);
 }
 
 export function FuzzerView() {
@@ -193,6 +193,7 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
   // OOB tokens are offered only while the project's listener runs.
   const [oobStatus] = usePoll<{ running: boolean }>(() => run(["oob", "status"]), 5000, active);
   const oobRunning = !!oobStatus?.running;
+  const [environments, refreshEnvironments] = useEnvironments(active);
   const back = useRef<HTMLPreElement>(null);
 
   // A request sent from another tool replaces the template.
@@ -224,9 +225,11 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
   };
 
   const start = async () => {
-    const to = withScheme(target || guessTarget(raw));
+    const to = targetToSend(target || guessTarget(raw), opts.environment);
     if (!to) return app.toast("Set a target (scheme://host[:port]) or a Host header", "error");
     if (!positions) return app.toast("Mark at least one payload position with §value§", "error");
+    const noHost = opts.environment && emptyHostProblem(raw, to);
+    if (noHost) return app.toast(noHost, "error");
     const used = sets.slice(0, needed);
     const problem = extractProblem(used, opts.extract, opts.maxRequests);
     if (problem) return app.toast(problem, "error");
@@ -245,6 +248,7 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
     num("extract", opts.extract);
     num("match-status", opts.matchStatus.replace(/\s+/g, ""));
     num("auth", opts.auth);
+    num("environment", opts.environment);
     for (const g of opts.grep.split("\n")) num("grep", g);
     if (opts.stopOnMatch) args.push("--stop-on-match");
     if (!opts.encode) args.push("--no-encode");
@@ -303,6 +307,15 @@ function Attack({ onStarted, onShow, active }: { onStarted: (id: number) => void
         <button className="btn" onClick={discoverContent} title="Look for files and directories on the target (GET /§path§ with the built-in content-discovery list)">
           Discover content
         </button>
+        <span className="sep" />
+        <EnvironmentPicker
+          all={environments}
+          refresh={refreshEnvironments}
+          value={opts.environment}
+          onChange={(name) => opt("environment", name)}
+          note={previewNote(environments, opts.environment, [binary ? splitRaw(raw).head : raw, target], targetToSend(target || guessTarget(raw), opts.environment), M)}
+          title="Whose variables replace {{name}} in the template, never in payloads. With none, it is sent as it is."
+        />
         <span className="grow" />
         <span className="muted">
           {positions} position{positions === 1 ? "" : "s"}

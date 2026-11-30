@@ -26,6 +26,12 @@
 //! Such a response says so in a header of its own ([`ANSWER_HEADER`]), which the script can't
 //! write or remove, and its history row says so in `edited_by` ([`Outcome::Answered`]). A
 //! script that fails sends the request as it was, as any failing replacer leaves its message.
+//!
+//! With an environment in use ([`crate::environment`]), the variables in a text rule's
+//! replacement (nothing else of a rule's) are replaced when the rules load, so the proxy takes
+//! up a change to the environment, or to which one is in use, as it does a change to the
+//! rules. A rule a variable can't go in is left out ([`variable_problem`]).
+//!
 //! In the proxy, a request held in intercept and forwarded edited goes through the request
 //! rules' scripts again, as edited ([`RuleSet::scripted`]); the other rules aren't applied
 //! again, so a person's edit is sent as they made it unless a script says otherwise.
@@ -43,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::capture::decode_body_fully;
+use crate::environment::{secret_parts, Environment, Part, Replacement};
 use crate::error::{Error, Result};
 use crate::hooks::{with_bytes, Hook, HookKind, ScriptRef};
 use crate::http::client::SendOptions;
@@ -377,15 +384,16 @@ impl Matched<'_> {
 /// What a rule writes in place of a match: see [`ReplaceKind`].
 #[derive(Debug, Clone)]
 enum Replacer {
-    Text(String),
+    Text(Replacement),
     Script(Hook),
 }
 
 impl Replacer {
-    /// The rule's replacer; the error says why its script can't run now.
-    fn of(rule: &Rule) -> std::result::Result<Self, String> {
+    /// The rule's replacer, with the variables of `environment` (when one is in use) in its
+    /// text; the error says why its script can't run now, or a variable can't go in it.
+    fn of(rule: &Rule, environment: Option<&Environment>) -> std::result::Result<Self, String> {
         match rule.replacer {
-            ReplaceKind::Text => Ok(Self::Text(rule.replace.clone())),
+            ReplaceKind::Text => replacement(rule, environment).map(Self::Text),
             ReplaceKind::Script => {
                 let script = rule.script.as_ref().ok_or("it names no script")?;
                 let kind = if rule.location == RuleLocation::Request { HookKind::Request } else { HookKind::Replace };
@@ -395,12 +403,81 @@ impl Replacer {
     }
 
     /// Appends the text replacement for `m` to `out`.
-    fn write_text(text: &str, m: &Matched<'_>, out: &mut Vec<u8>) {
-        match m.groups {
-            Some(groups) => groups.expand(text.as_bytes(), out),
-            None => out.extend_from_slice(text.as_bytes()),
+    fn write_text(text: &Replacement, m: &Matched<'_>, out: &mut Vec<u8>) {
+        for part in &text.parts {
+            match (part, m.groups) {
+                (Part::Text(text), Some(groups)) => groups.expand(text.as_bytes(), out),
+                // A variable's value has no group references, whatever it looks like.
+                (part, _) => out.extend_from_slice(part.text().as_bytes()),
+            }
         }
     }
+}
+
+/// A text rule's replacement with the variables of `environment`, when one is in use, in it.
+/// The error says why the rule can't be applied: it is then left out, never applied without
+/// its variables.
+fn replacement(rule: &Rule, environment: Option<&Environment>) -> std::result::Result<Replacement, String> {
+    let agent = rule.origin.as_deref() == Some("mcp");
+    // In a person's proxy it would be filled in with a secret an agent can't use.
+    if agent && rule.replace.contains(crate::environment::MARK) {
+        return Err("an agent's rule can't hold a secret variable's placeholder: name the variable".into());
+    }
+    let Some(environment) = environment else { return Ok(Replacement::plain(&rule.replace)) };
+    let text = Replacement::of(&rule.replace, environment, agent)?;
+    let breaks = |p: &Part| matches!(p, Part::Value(v) if v.contains(['\r', '\n', '\0']));
+    if rule.location.request_head() && text.parts.iter().any(breaks) {
+        return Err(
+            "a variable's value holds a line break or NUL, which a request's line and headers can't hold".into()
+        );
+    }
+    if !text.secrets.is_empty() {
+        if !rule.location.is_request() {
+            return Err(format!("a secret variable goes only in requests, so not in a {} rule", rule.location.name()));
+        }
+        // Where no secret goes, the rule would have every request it applies to refused.
+        let name = rule.name.as_deref().map(str::trim).or_else(|| {
+            // A line it adds whole has its name written out.
+            let whole = rule.location == RuleLocation::RequestHeader && rule.pattern.is_empty();
+            let first = text.parts.iter().find(|_| whole)?;
+            matches!(first, Part::Text(_)).then(|| first.text().split_once(':'))?.map(|(name, _)| name.trim())
+        });
+        let header = rule.location == RuleLocation::RequestHeader;
+        if rule.location == RuleLocation::Method
+            || (header && name.is_some_and(|n| crate::environment::framing_header(&n.to_ascii_lowercase())))
+        {
+            return Err("a secret variable can't be in a request's method, or its Host, Content-Length or \
+                        Transfer-Encoding header"
+                .into());
+        }
+        for only in text.secrets.iter().filter_map(|s| s.header.as_deref()) {
+            if !(header && name.is_none_or(|n| n.eq_ignore_ascii_case(only.trim()))) {
+                return Err(format!("a secret variable in it goes only in the {only} header"));
+            }
+        }
+    }
+    Ok(text)
+}
+
+/// `rule` as it reads with the variables of `environment` in its replacement, for checking what
+/// it would write before it is saved. One that can't be applied is given as it is.
+pub fn with_variables(rule: &Rule, environment: Option<&Environment>) -> Rule {
+    let mut rule = rule.clone();
+    if let (ReplaceKind::Text, Ok(text)) = (rule.replacer, replacement(&rule, environment)) {
+        rule.replace = text.parts.iter().map(Part::text).collect();
+    }
+    rule
+}
+
+/// Whether `rule` writes what an environment would replace: a script makes its own replacement.
+pub fn uses_environment(rule: &Rule) -> bool {
+    rule.replacer.is_text() && crate::environment::has_names(&rule.replace)
+}
+
+/// Why `rule`, a text rule, can't be applied with the variables of `environment`. It is left
+/// out when rules load.
+pub fn variable_problem(rule: &Rule, environment: Option<&Environment>) -> Option<String> {
+    (rule.replacer == ReplaceKind::Text).then(|| replacement(rule, environment).err())?
 }
 
 /// One application of an engine's rules to a message: what a script replacer is told about
@@ -495,7 +572,7 @@ impl Matcher {
     }
 
     /// `value` with each match replaced by `text`; None when nothing matched.
-    fn rewrite_text(&self, text: &str, value: &[u8]) -> Option<Vec<u8>> {
+    fn rewrite_text(&self, text: &Replacement, value: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         match self {
             Self::Any => Replacer::write_text(text, &Matched { found: value, groups: None }, &mut out),
@@ -660,7 +737,11 @@ impl CompiledRule {
     /// None when its script failed, or says to leave things as they are.
     fn fresh(&self, cx: &Cx<'_>) -> Option<String> {
         match &self.replacer {
-            Replacer::Text(text) => Some(text.clone()),
+            Replacer::Text(text) => {
+                let mut new = Vec::new();
+                Replacer::write_text(text, &Matched { found: b"", groups: None }, &mut new);
+                Some(String::from_utf8_lossy(&new).into_owned())
+            }
             Replacer::Script(hook) => {
                 let new = self.scripted(hook, vec![Matched { found: b"", groups: None }.item(None)], cx)?.pop()??;
                 Some(String::from_utf8_lossy(&new).into_owned())
@@ -749,10 +830,11 @@ pub fn validate_rule(rule: &Rule) -> Result<()> {
         }
     }
     if loc == RuleLocation::Status {
-        // A group reference is only known once it has matched, and a script's result once it
-        // has run; the result is checked then too.
-        let computed =
-            rule.replacer == ReplaceKind::Script || (rule.matcher == MatchKind::Regex && rule.replace.contains('$'));
+        // A group reference is only known once it has matched, a script's result once it has
+        // run and a variable once an environment is in use; the result is checked then too.
+        let computed = rule.replacer == ReplaceKind::Script
+            || (rule.matcher == MatchKind::Regex && rule.replace.contains('$'))
+            || !crate::environment::names(&rule.replace).is_empty();
         if !computed && status_parts(&rule.replace).is_none() {
             return bad(format!(
                 "a status replacement is a code from 200 to 999, with a reason if you like (\"404\" or \"404 Not Found\"), not {:?}",
@@ -790,14 +872,14 @@ pub fn breaks_head(rule: &Rule) -> bool {
 pub fn script_problem(rule: &Rule) -> Option<String> {
     match rule.replacer {
         ReplaceKind::Text => None,
-        ReplaceKind::Script => Replacer::of(rule).err(),
+        ReplaceKind::Script => Replacer::of(rule, None).err(),
     }
 }
 
 /// Starts `rule`'s script, if it has one, to say now what its first match would: that it
 /// throws as it loads, or defines no `replace` function. This runs the script's top level.
 pub fn verify_script(rule: &Rule) -> Result<()> {
-    match Replacer::of(rule).map_err(Error::InvalidInput)? {
+    match Replacer::of(rule, None).map_err(Error::InvalidInput)? {
         Replacer::Text(_) => Ok(()),
         Replacer::Script(hook) => {
             hook.verify().map_err(|e| Error::InvalidInput(format!("script {}: {e}", hook.name())))
@@ -805,9 +887,9 @@ pub fn verify_script(rule: &Rule) -> Result<()> {
     }
 }
 
-/// `r` compiled; None when its script can't run now, which is said.
-fn compile(r: &Rule) -> Result<Option<CompiledRule>> {
-    let replacer = match Replacer::of(r) {
+/// `r` compiled; None when its script can't run now, or a variable can't go in it, which is said.
+fn compile(r: &Rule, environment: Option<&Environment>) -> Result<Option<CompiledRule>> {
+    let replacer = match Replacer::of(r, environment) {
         Ok(replacer) => replacer,
         Err(why) => {
             eprintln!("brainproxy: match-and-replace rule {} not applied: {why}", r.id);
@@ -866,8 +948,14 @@ fn compile(r: &Rule) -> Result<Option<CompiledRule>> {
 /// The enabled rules, compiled. One that [`breaks_head`], or whose script can't run now
 /// ([`script_problem`]), is left out rather than failing the load, so the proxy keeps the rest.
 pub fn compile_rules(rules: &[Rule]) -> Result<Vec<CompiledRule>> {
+    compile_rules_with(rules, None)
+}
+
+/// [`compile_rules`] with the variables of `environment` in their replacements. One a
+/// variable can't go in ([`variable_problem`]) is left out too.
+pub fn compile_rules_with(rules: &[Rule], environment: Option<&Environment>) -> Result<Vec<CompiledRule>> {
     let compiled: Result<Vec<Option<CompiledRule>>> =
-        rules.iter().filter(|r| r.enabled && !breaks_head(r)).map(compile).collect();
+        rules.iter().filter(|r| r.enabled && !breaks_head(r)).map(|r| compile(r, environment)).collect();
     Ok(compiled?.into_iter().flatten().collect())
 }
 
@@ -879,14 +967,22 @@ pub struct Fired {
     pub host_header_test: bool,
     /// A request rule's script rewrote it: what it wrote was checked by nobody before it ran.
     pub script: bool,
+    /// What it wrote holds a variable's value that an agent set: it can have changed since a
+    /// person saved the rule.
+    pub agent_value: bool,
 }
 
 impl Fired {
     /// Whether a host the scope doesn't list that it brought into a request was checked by
     /// nobody: an agent's rule, or a request rule's script, not saved as a Host-header test. A
-    /// person's text rule was warned about when it was saved.
+    /// person's text rule was warned about when it was saved, but not what an agent makes of
+    /// its variables; only an agent's own rule says those are meant.
     fn unchecked(&self) -> bool {
-        (self.script || self.origin.as_deref() == Some("mcp")) && !self.host_header_test
+        let agent = self.origin.as_deref() == Some("mcp");
+        match self.agent_value {
+            true => !(agent && self.host_header_test),
+            false => (self.script || agent) && !self.host_header_test,
+        }
     }
 }
 
@@ -1094,6 +1190,7 @@ impl Ruled {
                 origin: r.origin.clone(),
                 host_header_test: r.host_header_test,
                 script: r.location == RuleLocation::Request,
+                agent_value: matches!(&r.replacer, Replacer::Text(text) if text.by_agent),
             })
             .collect();
         Ruled { bytes, original: Some(original), fired, failed, stopped: None }
@@ -1170,14 +1267,25 @@ pub struct RuleSet {
 impl RuleSet {
     /// Every enabled rule (see [`compile_rules`]).
     pub fn compile(rules: &[Rule]) -> Result<Self> {
-        Ok(RuleSet { rules: compile_rules(rules)? })
+        Self::compile_with(rules, None)
+    }
+
+    /// [`RuleSet::compile`] with an environment's variables (see [`compile_rules_with`]).
+    pub fn compile_with(rules: &[Rule], environment: Option<&Environment>) -> Result<Self> {
+        Ok(RuleSet { rules: compile_rules_with(rules, environment)? })
     }
 
     /// The rules `engine` applies, read from the project now; None when it has none, which is
     /// every project whose rules don't say otherwise for an engine other than the proxy. Only
     /// the engine's own rules are read: one that is another engine's, or that this build can't
     /// read (a newer build wrote it), can't stop this one's run. An unreadable rule is said so.
+    /// Variables are those of the environment in use.
     pub fn load(store: &Store, engine: Engine) -> Result<Option<Arc<Self>>> {
+        Self::load_with(store, engine, None)
+    }
+
+    /// [`RuleSet::load`] with the variables of `environment`, when one is given.
+    pub fn load_with(store: &Store, engine: Engine, environment: Option<&str>) -> Result<Option<Arc<Self>>> {
         let stored: Vec<serde_json::Value> = store.setting(RULES_KEY)?;
         let mut rules = Vec::new();
         for value in stored {
@@ -1190,7 +1298,20 @@ impl RuleSet {
                 }
             }
         }
-        let set = Self::compile(&rules)?;
+        // Not asked for when no rule has a variable: a resumed fuzz run whose environment is gone
+        // goes on, as its template has its values already.
+        let environment = match (rules.iter().any(|r| r.enabled && uses_environment(r)), environment) {
+            (false, _) => None,
+            (true, Some(name)) => store.rules_environment(Some(name))?,
+            // The one in use can't be read: its rules are left out, as a running proxy leaves
+            // them out, and never applied without their variables.
+            (true, None) => store.rules_environment(None).unwrap_or_else(|e| {
+                eprintln!("brainproxy: match-and-replace rules with variables not applied: {e}");
+                rules.retain(|r| !uses_environment(r));
+                None
+            }),
+        };
+        let set = Self::compile_with(&rules, environment.as_ref())?;
         Ok((!set.rules.is_empty()).then(|| Arc::new(set)))
     }
 
@@ -1207,9 +1328,22 @@ impl RuleSet {
         self.rules.iter().filter(move |r| part(r.location) && r.applies(engine, host))
     }
 
-    /// `request` to `host` after the rules `engine` applies there.
+    /// `request` to `host` after the rules `engine` applies there, when only the host is known
+    /// (nothing is sent): a rule that holds a secret applies if one of the secret's origins is
+    /// on it. A sender uses [`RuleSet::request_to`].
     pub fn request(&self, engine: Engine, host: &str, request: Vec<u8>) -> Ruled {
-        let active: Vec<&CompiledRule> = self.active(engine, host, RuleLocation::is_request).collect();
+        self.request_at(engine, host, None, request)
+    }
+
+    /// `request` to `target` after the rules `engine` applies there. A rule that holds a secret
+    /// applies only to a request to one of the secret's origins.
+    pub fn request_to(&self, engine: Engine, target: &Target, request: Vec<u8>) -> Ruled {
+        self.request_at(engine, &target.host, Some(&target.origin()), request)
+    }
+
+    fn request_at(&self, engine: Engine, host: &str, origin: Option<&str>, request: Vec<u8>) -> Ruled {
+        let goes = |r: &&CompiledRule| !matches!(&r.replacer, Replacer::Text(text) if !text.goes_to(host, origin));
+        let active: Vec<&CompiledRule> = self.active(engine, host, RuleLocation::is_request).filter(goes).collect();
         if active.is_empty() {
             return Ruled::unchanged(request);
         }
@@ -1310,16 +1444,26 @@ pub struct EngineRules {
 }
 
 impl EngineRules {
-    /// `engine`'s rules in the project; None when no enabled rule lists it.
+    /// `engine`'s rules in the project; None when no enabled rule lists it. Their variables
+    /// are those of the environment in use.
     pub fn load(store: &Store, engine: Engine) -> Result<Option<Self>> {
-        Ok(RuleSet::load(store, engine)?.map(|set| EngineRules { engine, set, failures: FailureLog::of(store) }))
+        Self::load_with(store, engine, None)
+    }
+
+    /// [`EngineRules::load`] with the variables of `environment`, when one is given.
+    pub fn load_with(store: &Store, engine: Engine, environment: Option<&str>) -> Result<Option<Self>> {
+        Ok(RuleSet::load_with(store, engine, environment)?.map(|set| EngineRules {
+            engine,
+            set,
+            failures: FailureLog::of(store),
+        }))
     }
 
     /// `request` to `target` after the rules, before a session is applied to it (the proxy's
     /// order). Refused when an agent's rule put a host the scope doesn't list in it (see
     /// [`Ruled::agent_host`]); the client's own Host check still sees whatever goes out.
     pub fn request(&self, opts: &SendOptions, target: &Target, request: Vec<u8>) -> Result<Ruled> {
-        let ruled = self.set.request(self.engine, &target.host, request);
+        let ruled = self.set.request_to(self.engine, target, request);
         self.failures.note(self.engine, &ruled.failed);
         ruled.check_host(opts, target)?;
         Ok(ruled)
@@ -1821,9 +1965,33 @@ fn request_rules<'a>(
         // A script is called for each header or parameter of a name: one that failed after
         // another was rewritten leaves neither changed. (A body goes to it in one call.)
         let kept = cx.message.is_some().then(|| (first.clone(), headers.clone()));
+        // An agent's text rule could make a secret's placeholder of what it matched (`$1`), or
+        // move one, which a person's process would fill in: such a rule's changes don't stay.
+        let agents = match &rule.replacer {
+            Replacer::Text(text) if rule.origin.as_deref() == Some("mcp") || text.by_agent => {
+                // A body is copied, and looked through, only for a rule that can change it.
+                let body_rule = rule.location == RuleLocation::RequestBody;
+                Some((text, first.clone(), headers.clone(), body_rule.then(|| body.clone())))
+            }
+            _ => None,
+        };
         let changed = request_rule(rule, &mut first, &mut headers, &mut body, &cx);
         if let Some((line, lines)) = kept.filter(|_| cx.failed.get()) {
             (first, headers) = (line, lines);
+        } else if let Some((_, line, lines, old)) = agents.filter(|(text, line, lines, old)| {
+            let before = secret_parts(line, lines, old.as_deref().unwrap_or_default());
+            let after = secret_parts(&first, &headers, if old.is_some() { &body } else { &[] });
+            changed && after.iter().any(|part| !before.contains(part) && !text.wrote(part))
+        }) {
+            (first, headers) = (line, lines);
+            body = old.unwrap_or(body);
+            if !run.quiet {
+                eprintln!(
+                    "brainproxy: match-and-replace rule {} left a request as it was: an agent's rule can't put a \
+                     secret variable in it or move one",
+                    rule.id
+                );
+            }
         } else if changed {
             body_changed |= rule.location == RuleLocation::RequestBody;
             changed_by.push(rule);

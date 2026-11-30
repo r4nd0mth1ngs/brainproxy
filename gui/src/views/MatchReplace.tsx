@@ -49,6 +49,8 @@ import {
   type TestResult,
   type TestWhat,
 } from "./matchReplace.ts";
+import { EnvironmentPicker, useEnvironments } from "./Environments.tsx";
+import { rulesNote } from "./environments.ts";
 import { presetArgs, presetLabel, presetNote, type Preset, type PresetAdded } from "./rulePresets.ts";
 
 const GROUPS = ["Request", "Response", "WebSocket"];
@@ -66,6 +68,7 @@ export function MatchReplace() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [skipped, setSkipped] = useState<Skipped[]>([]);
   const [failures, setFailures] = useState<Failure[]>([]);
+  const [environments, refreshEnvironments] = useEnvironments();
   // Each rule's revision, which an edit passes so a rule changed elsewhere meanwhile isn't overwritten.
   const [revisions, setRevisions] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<number | null>(null);
@@ -110,6 +113,18 @@ export function MatchReplace() {
       if (d?.presets.length) setPresetName(d.presets[0].name);
     });
   }, []);
+  // What rules write changes with the environments, so the list is read again when they do.
+  const stamp = environments && JSON.stringify([environments.in_use, environments.environments.map((e) => [e.name, e.updated])]);
+  const read = useRef<string | null>(null);
+  useEffect(() => {
+    if (read.current !== null && stamp !== read.current) apply(["rules", "list"]);
+    if (stamp !== null) read.current = stamp;
+  }, [stamp]);
+  const chooseEnvironment = async (name: string) => {
+    const d = await exec<{ host_warning?: string }>(name ? ["environment", "use", "--", name] : ["environment", "use", "--none"]);
+    if (d?.host_warning) app.toast(d.host_warning, "error");
+    refreshEnvironments();
+  };
   const preset = presets.find((p) => p.name === presetName);
   const addPreset = async () => {
     if (!preset) return;
@@ -208,6 +223,16 @@ export function MatchReplace() {
             Import
           </button>
         </div>
+      </div>
+      <div className="toolbar">
+        <EnvironmentPicker
+          all={environments}
+          refresh={refreshEnvironments}
+          value={environments?.in_use ?? ""}
+          onChange={chooseEnvironment}
+          note={rulesNote(environments, isScripted(draft) ? "" : draft.replace)}
+          title="Whose variables replace {{name}} in the rules' replacements. With none, they are written as typed."
+        />
       </div>
       {presets.length > 0 && (
         <div className="toolbar">

@@ -866,10 +866,11 @@ impl crate::store::Store {
     }
 
     /// The guard for this project: system scope plus engagement scope, and the
-    /// project's auth values for filling in placeholders of stored requests.
+    /// project's auth values and secret variables for filling in placeholders of stored requests.
     pub fn guard(&self) -> Result<Arc<Guard>> {
         let guard = Guard::load_with_proxies(self.engagement()?, &self.engagement_proxies()?)?;
         self.auth_fill_vault(&guard.vault)?;
+        self.environments_fill_vault(&guard.vault)?;
         guard.net.set(self.connection_compiled()?);
         Ok(guard)
     }

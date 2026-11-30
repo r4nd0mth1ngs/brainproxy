@@ -370,9 +370,12 @@ async fn handle(s: &Shared, target: &Target, mut request: Vec<u8>) -> (Vec<u8>, 
 
     if let Some(reason) = blocked_reason(&url, &method, &s.opts.exclude, s.opts.block_delete)
         .or(leaves_scope.then_some("the page would leave the crawl's sites or path prefix"))
+        // No page makes one, whatever it would like sent and shown back to it.
+        .or(crate::environment::holds_secret(&request).then_some("it holds a secret variable's placeholder"))
     {
         let msg = format!("not sent by the browser crawl: {reason}");
-        send_capture(s, s.rows.capture(target, &request, None, None, Some(&msg)));
+        let unsent = crate::environment::broken(&request);
+        send_capture(s, s.rows.capture(target, &unsent, None, None, Some(&msg)));
         let mut st = s.stats.lock().unwrap();
         st.blocked_count += 1;
         if st.blocked.len() < MAX_LISTED {

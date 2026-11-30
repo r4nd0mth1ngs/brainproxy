@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
+use brainproxy_core::environment::{self, Expander, Hidden};
 use brainproxy_core::guard::Guard;
 use brainproxy_core::http::{RawRequest, SendOptions, Target};
 use brainproxy_core::Error;
@@ -110,9 +111,23 @@ pub struct RequestArgs {
     /// list, for a Host-header test. Through MCP such a request is refused without it.
     #[arg(long)]
     pub host_header_test: bool,
+    /// Replace {{variable}} with this environment's value for it (`environment list`) in the
+    /// request (its method, URL, headers and body) and --target, before anything checks them;
+    /// never in payloads. With a name it doesn't have, nothing is sent; {{{{name}}}} sends {{name}}
+    /// itself. Match-and-replace
+    /// rules use it too. Without it nothing in the request is replaced. Not with --verbatim.
+    #[arg(long, value_name = "NAME", conflicts_with = "verbatim")]
+    pub environment: Option<String>,
 }
 
 impl RequestArgs {
+    /// What replaces the request's variables, with --environment. `marker`: the request is a
+    /// fuzz template, with its payload positions between these.
+    pub fn variables(&self, project: &std::path::Path, marker: Option<&str>) -> Result<Option<Expander>, Error> {
+        let Some(name) = &self.environment else { return Ok(None) };
+        Expander::new(brainproxy_core::store::Store::open(project)?.environment(name)?, marker).map(Some)
+    }
+
     pub fn reads_stdin(&self) -> bool {
         self.url.is_none() && self.file.as_deref().is_none_or(|f| f == "-")
     }
@@ -147,17 +162,55 @@ impl RequestArgs {
 
     /// Builds the request and works out its target. With `template_marker`
     /// (fuzzing), markers are preserved, Content-Length is left for after payload
-    /// substitution, and --url requests use keep-alive.
-    pub fn prepare(&self, template_marker: Option<&str>) -> Result<(RawRequest, Target), Error> {
-        let headers = self.headers.iter().map(|h| parse_header(h)).collect::<Result<Vec<_>, _>>()?;
+    /// substitution, and --url requests use keep-alive. With `variables`, everything the
+    /// request is made of is as if it had been given with their values in it.
+    pub fn prepare(
+        &self,
+        template_marker: Option<&str>,
+        mut variables: Option<&mut Expander>,
+    ) -> Result<(RawRequest, Target), Error> {
+        let mut filled = |s: &str| match variables.as_deref_mut() {
+            Some(v) => v.text(s),
+            None => Ok(s.to_string()),
+        };
+        let headers =
+            self.headers.iter().map(|h| filled(h).and_then(|h| parse_header(&h))).collect::<Result<Vec<_>, _>>()?;
+        let given_target = self.target.as_deref().map(&mut filled).transpose()?;
+        let no_host = || Error::InvalidInput("a secret variable can't be in the host a request is sent to".into());
+        if given_target.as_ref().is_some_and(|t| environment::holds_secret(t.as_bytes())) {
+            return Err(no_host());
+        }
+        let mut body_replaced = false;
         let (mut req, inferred) = if let Some(url) = &self.url {
+            let (method, url) = (filled(&self.method)?, filled(url)?);
+            let given = self.data.as_deref().unwrap_or("");
+            let data = filled(given)?;
+            body_replaced = data != given;
+            // A value with the marker in it is refused; so is one with what stands in for it here.
+            let holds = |s: &str| s.contains(MARKER_SENTINEL);
+            let values = headers.iter().any(|(k, v)| holds(k) || holds(v)) || holds(&url) || holds(&data);
+            if self.environment.is_some() && template_marker.is_some() && values {
+                return Err(Error::InvalidInput(format!(
+                    "the request or a variable's value holds {MARKER_SENTINEL:?}, which would start a payload \
+                     position: pass the request in a file"
+                )));
+            }
+            // Parsing the URL would percent-encode a secret's placeholder.
+            let (url, hidden) = match self.environment {
+                Some(_) => Hidden::new(&url),
+                None => (url, Hidden::default()),
+            };
             let protect = |s: &str| match template_marker {
                 Some(m) => s.replace(m, MARKER_SENTINEL),
                 None => s.to_string(),
             };
             let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.clone(), protect(v))).collect();
-            let data = protect(self.data.as_deref().unwrap_or(""));
-            let (req, target) = RawRequest::build(&self.method, &protect(url), &headers, data.as_bytes())?;
+            let data = protect(&data);
+            let (req, target) = RawRequest::build(&method, &protect(&url), &headers, data.as_bytes())?;
+            if hidden.is_in(&target.host) {
+                return Err(no_host());
+            }
+            let req = RawRequest::from_bytes(hidden.show(req.into_bytes()));
             let req = match template_marker {
                 Some(m) => {
                     let text = String::from_utf8_lossy(req.as_bytes()).replace(MARKER_SENTINEL, m);
@@ -180,6 +233,14 @@ impl RequestArgs {
             if bytes.iter().all(u8::is_ascii_whitespace) {
                 return Err(Error::InvalidInput("empty request; pass a FILE, stdin, or --url".into()));
             }
+            let bytes = match variables {
+                Some(v) => {
+                    let new = v.request(&bytes)?;
+                    body_replaced = environment::body(&new) != environment::body(&bytes);
+                    new
+                }
+                None => bytes,
+            };
             let mut req = RawRequest::from_bytes(bytes);
             if !self.verbatim {
                 req = req.normalize_line_endings();
@@ -192,12 +253,20 @@ impl RequestArgs {
         for name in &self.remove_header {
             req = req.remove_header(name);
         }
+        // Once the headers given are in it.
+        if body_replaced {
+            environment::check_not_chunked(req.split().0)?;
+        }
         // A removed Content-Length stays removed: the update would add it back for any body.
         let keeps_length = !self.remove_header.iter().any(|h| h.eq_ignore_ascii_case("content-length"));
         if !self.verbatim && template_marker.is_none() && keeps_length {
             req = req.update_content_length();
         }
-        let target = match (&self.target, inferred) {
+        let host = || req.head().ok()?.headers.into_iter().find(|(k, _)| k.eq_ignore_ascii_case("host"));
+        if given_target.is_none() && host().is_some_and(|(_, v)| environment::holds_secret(v.as_bytes())) {
+            return Err(no_host());
+        }
+        let target = match (&given_target, inferred) {
             (Some(t), _) => Target::from_url(t)?,
             (None, Some(t)) => t,
             (None, None) => req.infer_target(&self.scheme)?,
@@ -242,7 +311,7 @@ mod tests {
 
     #[test]
     fn a_marker_in_the_url_host_is_kept() {
-        let (req, _) = args(&["--url", "http://§a§.local/§p§"]).prepare(Some("§")).unwrap();
+        let (req, _) = args(&["--url", "http://§a§.local/§p§"]).prepare(Some("§"), None).unwrap();
         let text = String::from_utf8_lossy(req.as_bytes()).into_owned();
         assert!(text.starts_with("GET /§p§ HTTP/1.1\r\n"), "{text}");
         assert!(text.contains("\r\nHost: §a§.local\r\n"), "{text}");
@@ -254,7 +323,7 @@ mod tests {
         let path = file.to_str().unwrap();
         let head = |request: &str, argv: &[&str]| {
             std::fs::write(&file, request).unwrap();
-            let (req, _) = args(&[&[path], argv].concat()).prepare(None).unwrap();
+            let (req, _) = args(&[&[path], argv].concat()).prepare(None, None).unwrap();
             String::from_utf8_lossy(req.as_bytes()).to_ascii_lowercase()
         };
         let post = "POST / HTTP/1.1\nHost: a.test\nContent-Length: 2\n\nhello";

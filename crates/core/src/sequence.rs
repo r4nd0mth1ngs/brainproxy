@@ -146,7 +146,7 @@ pub async fn send_in_order(
                     reader.read_response(stream, &method).await?
                 }
                 Conn::H2(sender) => {
-                    let converted = H2Request::from_raw(&filled, target)?;
+                    let converted = H2Request::from_raw(&filled, target).map_err(|e| client.without_secrets(e))?;
                     crate::http::h2::round_trip(sender.clone(), &converted).await?
                 }
             };

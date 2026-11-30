@@ -1908,3 +1908,122 @@ fn the_server_marks_what_a_command_prints_whatever_its_form() {
     let r = call("capabilities", json!({}));
     assert!(r["_meta"].is_null() && r["structuredContent"]["_meta"].is_null(), "{}", r["_meta"]);
 }
+
+/// Records each request it is sent (its head, and a body up to its Content-Length) and answers 200.
+fn record() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let got: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let shared = got.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let Ok(mut s) = s else { continue };
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            shared.lock().unwrap().push(String::from_utf8_lossy(&buf).into_owned());
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    (port, got)
+}
+
+#[test]
+fn an_agent_sends_with_its_own_environment_and_a_secret_the_server_offers() {
+    let (port, got) = record();
+    let project = tmp_project("environment");
+    const SECRET: &str = "S3CRET-for-the-agent-91";
+    let mut m = Mcp::start_env(&project, &[], &[("BRAINPROXY_SECRET_API", SECRET), ("OTHER_SECRET", SECRET)]);
+    m.request("tools/call", json!({"name": "engagement_start", "arguments": {"targets": ["127.0.0.1"]}}));
+    let tools = m.request("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    for name in [
+        "environment_list",
+        "environment_show",
+        "environment_create",
+        "environment_rename",
+        "environment_set",
+        "environment_unset",
+    ] {
+        assert!(names.contains(&name), "{name}");
+    }
+    // Which one a person's rules use, and removing one, are theirs.
+    assert!(!names.contains(&"environment_use") && !names.contains(&"environment_remove"));
+    let set = tools.iter().find(|t| t["name"] == "environment_set").unwrap();
+    assert!(set["inputSchema"]["properties"].get("stdin").is_none(), "{set}");
+
+    let ok = |m: &mut Mcp, name: &str, args: Value| {
+        let (err, env) = m.call(name, args);
+        assert!(!err, "{name}: {env}");
+        env
+    };
+    ok(&mut m, "environment_create", json!({"name": "agent"}));
+    ok(&mut m, "environment_set", json!({"environment": "agent", "variable": "id", "value": 7}));
+    let origin = format!("http://127.0.0.1:{port}");
+    let (err, env) = m.call(
+        "environment_set",
+        json!({"environment": "agent", "variable": "key", "secret_env": "OTHER_SECRET", "origin": [origin]}),
+    );
+    assert!(err && env["error"]["message"].as_str().unwrap().contains("BRAINPROXY_SECRET_*"), "{env}");
+    let secret = json!({"environment": "agent", "variable": "key", "secret_env": "BRAINPROXY_SECRET_API", "origin": [origin], "header": "X-Api-Key"});
+    let shown = ok(&mut m, "environment_set", secret);
+    assert_eq!(shown["data"]["environment"]["origin"], "mcp", "{shown}");
+
+    let url = format!("{origin}/item/{{{{id}}}}?q={{{{7*7}}}}");
+    let env = ok(
+        &mut m,
+        "send",
+        json!({"url": url, "headers": ["X-Api-Key: {{key}}"], "environment": "agent", "show_request": true}),
+    );
+    assert_eq!(env["data"]["environment"], json!({"name": "agent", "variables": ["id", "key"]}));
+    let text = env.to_string();
+    assert!(!text.contains(SECRET) && text.contains("«auth::env:agent:key»"), "{text}");
+    let sent = got.lock().unwrap().pop().unwrap();
+    assert!(sent.starts_with("GET /item/7?q=") && sent.contains(&format!("X-Api-Key: {SECRET}\r\n")), "{sent}");
+    // Not in another header, where the target could send it back.
+    let (err, env) = m.call("send", json!({"url": origin, "headers": ["X-Echo: {{key}}"], "environment": "agent"}));
+    assert!(err && env["error"]["message"].as_str().unwrap().contains("only in the x-api-key header"), "{env}");
+    let (_, rows) = m.call("query", json!({"sql": "SELECT req_headers FROM history"}));
+    assert!(!rows.to_string().contains(SECRET), "{rows}");
+
+    // What an agent saves, a person's process may send: the placeholder of a secret it can't
+    // use is refused in any argument or text, however JSON writes it. Reading is fine.
+    let person = std::process::Command::new(env!("CARGO_BIN_EXE_brainproxy"))
+        .env_remove("BRAINPROXY_MCP_CALL")
+        .env("OTHER_SECRET", SECRET)
+        .args(["--format", "json", "--project"])
+        .arg(&project)
+        .args(["environment", "create", "person"])
+        .output()
+        .unwrap();
+    assert!(person.status.success());
+    let theirs = std::process::Command::new(env!("CARGO_BIN_EXE_brainproxy"))
+        .env_remove("BRAINPROXY_MCP_CALL")
+        .args(["--format", "json", "--project"])
+        .arg(&project)
+        .args(["environment", "set", "person", "key", "--secret-env", "OTHER_SECRET", "--origin", &origin])
+        .output()
+        .unwrap();
+    assert!(theirs.status.success());
+    let tab = |ph: &str| format!("{{\"tabs\": [{{\"request\": \"GET / HTTP/1.1\\nX: {ph}\\n\\n\"}}]}}");
+    let escaped = "\\u00abauth::\\u0065nv:person:key\\u00bb";
+    for ph in ["«auth::env:person:key»", escaped, "«auth::env:gone:key»"] {
+        let (err, env) = m.call("replay_tabs_save", json!({"append": true, "stdin": tab(ph)}));
+        assert!(err && env["error"]["message"].as_str().unwrap().contains("an agent can use only"), "{ph}: {env}");
+    }
+    let r = m.request(
+        "tools/call",
+        json!({"name": "history_note", "arguments": {"id": 1, "text": "«auth::env:person:key»"}}),
+    );
+    assert!(r["result"]["isError"] == true && r.to_string().contains("an agent can use only"), "{r}");
+    // In a flag's value too.
+    let (err, env) = m.call("rules_add", json!({"location": "request-header", "comment": format!("[\"{escaped}\"]")}));
+    assert!(err && env["error"]["message"].as_str().unwrap().contains("an agent can use only"), "{env}");
+    ok(&mut m, "replay_tabs_save", json!({"append": true, "stdin": tab("«auth::env:agent:key»")}));
+    let sql = "SELECT count(*) FROM history WHERE req_headers LIKE '%«auth::env:person:key»%'";
+    ok(&mut m, "query", json!({"sql": sql}));
+}

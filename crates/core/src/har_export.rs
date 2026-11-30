@@ -63,6 +63,7 @@ pub fn export(store: &Store, ids: &[i64], opts: &Options) -> Result<Exported> {
         for (profile, state) in store.auth_list()? {
             r.know(profile.secret_values(&state));
         }
+        r.know(store.environment_secret_values()?);
         r.know(opts.mask.iter().cloned());
     }
     let mut rows = Vec::with_capacity(ids.len());

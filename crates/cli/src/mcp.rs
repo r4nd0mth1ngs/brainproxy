@@ -122,6 +122,10 @@ const EXCLUDED: &[&str] = &[
     // Every program on the machine would trust whatever the CA signs: a person decides that, in
     // the app or a terminal. It refuses a tool call too.
     "ca install-system",
+    // Which environment a person's rules use is their choice, and one an agent would remove may
+    // be theirs: it gives its own commands --environment. Both refuse a tool call too.
+    "environment use",
+    "environment remove",
 ];
 
 /// Set on every command a tool call runs, so a command can refuse what an agent must not
@@ -131,7 +135,7 @@ const CHILD_ENV: &str = brainproxy_core::provenance::MCP_ENV;
 
 /// Environment variables a command run by an agent may read secrets from: the prefix the
 /// app uses, so a person decides what the server's environment offers.
-pub(crate) const SECRET_ENV_PREFIX: &str = "BRAINPROXY_SECRET_";
+pub(crate) const SECRET_ENV_PREFIX: &str = brainproxy_core::environment::SECRET_ENV_PREFIX;
 
 /// Whether this command runs for an MCP tool call.
 pub(crate) fn in_tool_call() -> bool {
@@ -631,6 +635,16 @@ const HINTS: &[(&str, Hints)] = &[
     ("scope add", SET),
     ("scope clear", REPLACE),
     ("scope check", READ),
+    ("environment list", READ),
+    ("environment show", READ),
+    ("environment create", ADD),
+    // Running it again fails: the old name is gone.
+    ("environment rename", ADD),
+    // Replaces a variable's value.
+    ("environment set", REPLACE),
+    ("environment unset", REPLACE),
+    ("environment remove", REPLACE),
+    ("environment use", SET),
     ("rules list", READ),
     ("rules add", ADD),
     // Overwrites the rule; the old one isn't kept.
@@ -1064,6 +1078,21 @@ impl Server {
             Some(Value::String(_)) => return invalid(format!("{name} does not read stdin")),
             Some(_) => return invalid("stdin must be a string".into()),
         };
+        // A command that only reads (a `query` for the rows that hold one, say) keeps nothing.
+        let Hints(read_only, ..) = hints(&command);
+        if !read_only {
+            let given = argv.iter().map(String::as_bytes).chain(flag_values(&argv)).chain(stdin.as_deref());
+            let held: Vec<&[u8]> =
+                given.filter(|text| !brainproxy_core::environment::given_placeholders(text).is_empty()).collect();
+            // The project is opened only for a call that has one.
+            if !held.is_empty() {
+                let checked = brainproxy_core::store::Store::open(&self.project)
+                    .and_then(|store| held.iter().try_for_each(|text| store.check_agent_placeholders(text)));
+                if let Err(e) = checked {
+                    return Ok(failure(&command, e.kind(), &e.to_string()));
+                }
+            }
+        }
         let progress = match &params["_meta"]["progressToken"] {
             t @ (Value::String(_) | Value::Number(_)) => Some(t),
             _ => None,
@@ -1456,6 +1485,12 @@ fn value_type(a: &Arg) -> &'static str {
     }
 }
 
+/// The values of the flags in `argv`, written `--flag=value` or `-f=value` as [`argv`] writes
+/// them: each may be JSON of its own, which is read apart from the flag's name.
+fn flag_values(argv: &[String]) -> impl Iterator<Item = &[u8]> {
+    argv.iter().filter_map(|a| a.strip_prefix('-')?.split_once('=')).map(|(_, v)| v.as_bytes())
+}
+
 /// Builds the command line for a tool call: `path... --flag=value ... -- positionals...`.
 /// `--flag=value` and the `--` separator keep values that start with '-' as values.
 fn argv(path: &[String], cmd: &Command, args: &Map<String, Value>) -> Result<Vec<String>, String> {
@@ -1538,6 +1573,13 @@ fn scalar(a: &Arg, v: &Value) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_flags_value_is_read_after_its_equals_sign_long_or_short() {
+        let argv: Vec<String> = ["send", "--header=[\"x\"]", "-s=v=1", "--", "a=b"].map(String::from).into();
+        let values: Vec<&[u8]> = super::flag_values(&argv).collect();
+        assert_eq!(values, [&b"[\"x\"]"[..], b"v=1"]);
+    }
+
     use super::*;
 
     fn cmd() -> Command {
@@ -1684,6 +1726,12 @@ mod tests {
             "authz run --skip_paths",
             "ca export --out",
             "checks update --source",
+            // An environment's name (`environment list`), where others take a Postman file.
+            "send --environment",
+            "fuzz run --environment",
+            "rules test --environment",
+            "environment set --environment",
+            "environment unset --environment",
             "crawl --max_per_path",
             "crawl --path_prefix",
             "findings issue merge --from",

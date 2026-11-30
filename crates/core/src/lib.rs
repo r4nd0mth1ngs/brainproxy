@@ -14,6 +14,7 @@ pub mod connection;
 pub mod crawl;
 pub mod data;
 pub mod diff;
+pub mod environment;
 pub mod error;
 pub mod fetch;
 pub mod filter;

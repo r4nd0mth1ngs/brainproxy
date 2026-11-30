@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { raceArgs } from "./race.ts";
-import { DEFAULT_OPTIONS, validServerName, activeLabels, crlfBody, crlfHead, curlOptions, optionArgs, optionsProblem, requestToSend, savedOptions, sendArgs, sendsAsTyped, sentWithNote, withDefaults } from "./replayOptions.ts";
+import { DEFAULT_OPTIONS, validServerName, activeLabels, crlfBody, crlfHead, curlOptions, chosenEnvironment, optionArgs, optionLabels, optionsFromSaved, optionsProblem, requestToSend, savedOptions, sendArgs, sendsAsTyped, sentWithNote, withDefaults } from "./replayOptions.ts";
 import { autoEncodeRequest } from "../ui/urlencode.ts";
 import { parseCurl, toCurl } from "../ui/curl.ts";
 import { wsSendArgs } from "./ws.ts";
@@ -199,7 +199,7 @@ test("withDefaults gives a new object and leaves the defaults alone", () => {
   const o = withDefaults(undefined);
   o.http2 = true;
   o.sni = "x";
-  assert.deepEqual(DEFAULT_OPTIONS, { http2: false, http3: false, verbatim: false, crlfBody: false, sni: "", timeout: "", verifyTls: false, noStore: false });
+  assert.deepEqual(DEFAULT_OPTIONS, { http2: false, http3: false, verbatim: false, crlfBody: false, sni: "", timeout: "", verifyTls: false, noStore: false, environment: "" });
   // Reset merges the defaults over a tab's options, as the Options row does.
   assert.deepEqual({ ...withDefaults({ verbatim: true, timeout: "3" }), ...DEFAULT_OPTIONS }, DEFAULT_OPTIONS);
 });
@@ -312,4 +312,31 @@ test("HTTP/3: its flag, label and saved option, never as typed, and not for race
   assert.deepEqual(savedOptions(o, "http"), { http3: true, verbatim: true });
   assert.equal(curlOptions(o).http3, true);
   assert.deepEqual(raceArgs("https://a.test", 5, o), ["send", "--target=https://a.test", "--race=5", "-"]);
+});
+
+test("a tab's environment is sent, shown and saved, but not with what is sent as typed", () => {
+  const o = { environment: "staging" };
+  assert.deepEqual(sendArgs("https://a.test", o), ["send", "--target=https://a.test", "--environment=staging", "-"]);
+  assert.deepEqual(optionArgs(o, "ws"), []);
+  // Its own picker shows it, so it isn't among the other options' chips; a sent step says it.
+  assert.deepEqual([optionLabels(o, "http"), activeLabels(o, "http"), activeLabels(o, "ws")], [[], ["environment staging"], []]);
+  assert.equal(sentWithNote(activeLabels(o, "http"), activeLabels({ environment: "qa" }, "http")), "sent with: environment staging");
+  assert.deepEqual([savedOptions(o, "http"), savedOptions(o, "ws")], [{ environment: "staging" }, undefined]);
+  assert.deepEqual([optionsFromSaved({ environment: "staging" }, "http"), optionsFromSaved({ environment: "staging" }, "ws"), optionsFromSaved({ environment: 1 }, "http")], [o, undefined, undefined]);
+
+  const typed = { ...o, verbatim: true };
+  assert.equal(chosenEnvironment(typed), "");
+  assert.deepEqual(optionArgs(typed, "http"), ["--verbatim"]);
+  assert.deepEqual(savedOptions(typed, "http"), { verbatim: true, environment: "staging" });
+  // HTTP/2 can't send as typed, so there the environment is used.
+  assert.deepEqual(optionArgs({ ...typed, http2: true }, "http"), ["--http2", "--environment=staging"]);
+});
+
+test("auto URL-encode leaves names for the CLI to replace or refuse", () => {
+  const raw = "GET /{{user}}?q={{7*7}}&c={{config}}&l={{{{user}}}} HTTP/1.1\n\n";
+  const text = (options: object) => requestToSend(raw, { autoEncode: true, options }).text.split(" ")[1];
+  // Without an environment, as it was before there were any.
+  assert.equal(text({}), "/%7B%7Buser%7D%7D?q=%7B%7B7*7%7D%7D&c=%7B%7Bconfig%7D%7D&l=%7B%7B%7B%7Buser%7D%7D%7D%7D");
+  assert.equal(text({ environment: "staging" }), "/{{user}}?q=%7B%7B7*7%7D%7D&c={{config}}&l=%7B%7Buser%7D%7D");
+  assert.equal(text({ environment: "staging", verbatim: true }), "/{{user}}?q={{7*7}}&c={{config}}&l={{{{user}}}}");
 });

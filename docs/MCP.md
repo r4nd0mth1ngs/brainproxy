@@ -109,7 +109,9 @@ person's call (an agent suggests one with `findings_mark` and `suggest`; the com
 tool call too); and `findings dismiss`, since whether an agent's suggestion is wanted is the
 person's call (the command refuses a tool call too); and `ca install-system`, since every program that uses the system trust store
 would then trust whatever the CA signs, a person's decision for their machine (the command
-refuses a tool call too). (`connection review`, `browser open` and the `scan script` commands
+refuses a tool call too); and `environment use` and `environment remove`, since which
+environment rules use is the person's choice and one may be theirs to keep (an agent gives its
+own calls `environment`; both commands refuse a tool call too). (`connection review`, `browser open` and the `scan script` commands
 are left out too; see below.)
 `findings_list` returns a page: `limit` rows from `offset` on, with `total` and `truncated`,
 so an agent works through a large project page by page (`issue` lists one issue's findings).
@@ -218,6 +220,38 @@ Some arguments need a person, so a command run for a tool call (the server sets
   `auth_show` and `auth_record_finish` list the steps with what was typed into password fields
   masked, a TOTP secret as `********` or its variable's name, and a passkey without its key;
   `query` can't read the table that holds them.
+- `environment_set` with `secret_env` naming any variable but a `BRAINPROXY_SECRET_*` one, or with
+  `store_secret`: an agent's secrets come only from the server's `BRAINPROXY_SECRET_*`
+  variables, and are never stored or given as an argument.
+- `environment_set`, `environment_unset` and `environment_rename` of an environment a person
+  made or changed last (`conflict`): its variables are part of what their rules and requests send. An
+  agent makes its own with `environment_create`; once a person changes that, it is theirs.
+- A secret variable that isn't read from a `BRAINPROXY_SECRET_*` variable (one a person stored
+  in the project, say), wherever an agent
+  would use it: in `send` or `fuzz_run` with a person's `environment` (which an agent may
+  otherwise use), or in a request sent again from history. No tool but a read-only one takes its
+  placeholder in an argument or in `stdin` (as it is, or escaped in JSON), so an agent can't save one in a
+  macro, a session rule, a Replay tab or an edit to a held request for a person to send;
+  `intercept_forward` checks a `file` for one too, and a paused fuzz run whose template has one can't be resumed. An agent's rule in
+  anyone's process isn't applied when it names such a variable, and isn't saved when it holds a
+  placeholder. If one puts a placeholder together from what it matches, or moves one, the request stays as it
+  was. Nor can an agent's fuzz payloads make one, even in a run a person resumes, or its ordinary variables
+  hold a `«`. The secrets an agent may use still go only to their origins (and
+  header). When a person's variable reads a `BRAINPROXY_SECRET_*` variable, an agent's own variable that
+  reads the same one stays within that person's origins and header. Otherwise it can't be set (or, if the
+  person's came later, used), in anyone's process. With no such variable, the agent chooses both, within the scope, and a target that
+  shows the value back shows it to the agent. These limits cover environments only: `auth_add` can still put any
+  `BRAINPROXY_SECRET_*` variable in a header that goes to any host in scope. Agents can make at most 20 environments in a project, and can add to them only while a project's hold
+  less than 2 MiB in all.
+- `send` and `fuzz_run` check the request with its variables in it, so a Host, line break or host out of
+  scope that a variable brings in is refused as a typed one is. `send`, `fuzz_run` and
+  `rules_test` take `environment` as the environment's name; for `import_api`, `scan_active` and
+  `auth_sign_add` it is a Postman environment file. A name the
+  environment doesn't have stops `send` and `fuzz_run` before anything is sent (`invalid_input`). Write `{{{{name}}}}`
+  to send `{{name}}` itself. Their reply's `environment` has the environment's `name` and the `variables` that were
+  replaced. `rules_test` sends nothing: its `environment` is just the name, and a rule with an undefined name is in
+  `skipped`, or `invalid_input` when the call names that rule or describes it. `environment_list` lists an
+  environment whose variables can't be read with a `problem` and none of them; an agent can't remove it.
 - `auth_sign_add` with `access_key_file` or `session_token_file`: their contents go on requests
   as they are, so they could send any readable file to a target; use the `_env` forms.
 - `auth_oauth_authorize` never opens a browser (as `--no-open`); a person signs in from a terminal.

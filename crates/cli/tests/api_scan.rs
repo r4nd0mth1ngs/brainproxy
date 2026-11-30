@@ -246,12 +246,14 @@ fn included(d: &Value) -> Vec<String> {
     reqs.iter().filter(|r| r["included"] == true).map(|r| r["name"].as_str().unwrap().to_string()).collect()
 }
 
-/// Every table a run writes, as text; only the auth profile itself may hold a key.
+/// Every table a run writes, as text; only the auth profile itself may hold a key. `query` can't
+/// read the environments, which nothing here makes.
 fn assert_absent_from_project(project: &Path, secrets: &[&str]) {
+    assert_eq!(ok(project, &["environment", "list"])["environments"], serde_json::json!([]));
     let tables = ok(project, &["query", "SELECT name FROM sqlite_master WHERE type = 'table'"]);
     for t in tables["rows"].as_array().unwrap() {
         let t = t[0].as_str().unwrap();
-        if t == "auth_profiles" || t == "sqlite_sequence" || t.contains("_fts_") {
+        if t == "auth_profiles" || t == "environments" || t == "sqlite_sequence" || t.contains("_fts_") {
             continue;
         }
         let cols = ok(project, &["query", "SELECT name FROM pragma_table_info(?1)", "-p", t]);

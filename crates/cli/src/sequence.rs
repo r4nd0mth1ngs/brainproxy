@@ -263,6 +263,9 @@ pub(crate) fn send(
     if new_findings > 0 {
         data["new_findings"] = json!(new_findings);
     }
+    if let Some(report) = &args.variables {
+        data["environment"] = report.clone();
+    }
     if let Some(w) = host_warning {
         data["host_warning"] = json!(w);
     }

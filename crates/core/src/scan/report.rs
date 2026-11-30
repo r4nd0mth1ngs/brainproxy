@@ -903,6 +903,7 @@ pub fn build(store: &Store, opts: &ReportOptions) -> Result<Report> {
         for (profile, state) in store.auth_list()? {
             red.know(profile.secret_values(&state));
         }
+        red.know(store.environment_secret_values()?);
         red.know(opts.mask.iter().cloned());
     }
     if opts.evidence {

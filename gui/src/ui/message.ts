@@ -63,3 +63,10 @@ export function templateBytes(raw: string, binary: boolean): Uint8Array {
 export function markable(raw: string, binary: boolean): string {
   return binary ? splitRaw(raw).head : raw;
 }
+
+/** `raw` with an empty Host header in its head given the host of `target`; a body is left as it is. */
+export function fillHost(raw: string, target: string): string {
+  const { head, sep, body } = splitRaw(raw);
+  const host = target.replace(/^[a-z]+:\/\//i, "").replace(/[/?#].*$/, "");
+  return head.replace(/^(host:)[ \t]*(?=\r?\n|\r?$)/im, `$1 ${host}`) + sep + body;
+}

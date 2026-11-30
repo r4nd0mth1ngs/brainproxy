@@ -27,3 +27,11 @@ test("autoEncodeRequest encodes the target and form bodies only", () => {
   assert.deepEqual(autoEncodeRequest(json), { text: json, encoded: 0 });
   assert.equal(autoEncodeRequest("GET /a b").text, "GET /a%20b");
 });
+
+test("autoEncodeRequest leaves the parts it is told to keep", () => {
+  const parts = (s: string) => s.split(/(\{\{user\}\})/).map((text) => ({ text, keep: text === "{{user}}" }));
+  const raw = "POST /{{user}} a?q={{7*7}} HTTP/1.1\nContent-Type: application/x-www-form-urlencoded\n\nu={{user}}&v={{x}}";
+  const r = autoEncodeRequest(raw, parts);
+  assert.equal(r.text, "POST /{{user}}%20a?q=%7B%7B7*7%7D%7D HTTP/1.1\nContent-Type: application/x-www-form-urlencoded\n\nu={{user}}&v=%7B%7Bx%7D%7D");
+  assert.equal(r.encoded, 9);
+});

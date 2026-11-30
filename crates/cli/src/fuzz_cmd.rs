@@ -394,13 +394,29 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
     if let Some(path) = &args.attach_request {
         args.req.file = Some(path.clone());
     }
-    let prepared = args.req.prepare(Some(&args.marker));
+    let mut variables = None;
+    let prepared = match (&args.attach_request, args.attach_run, &args.req.environment) {
+        // The run's template as it was made: everything the request is given with is in it, and
+        // so are its variables' values, which aren't looked at again.
+        (Some(path), Some(run), Some(_)) => attached(project, path, run),
+        _ => {
+            variables = args.req.variables(project, Some(&args.marker))?;
+            args.req.prepare(Some(&args.marker), variables.as_mut())
+        }
+    };
     if let Some(path) = &args.attach_request {
         let _ = std::fs::remove_file(path);
     }
     let (req, target) = prepared?;
+    let variables = variables.map(|v| v.report());
+    if let Some(report) = &variables {
+        crate::environment_cmd::warn_left(report, out);
+    }
     let guard = crate::project_guard(project)?;
     crate::require_in_scope(&guard, &target)?;
+    // Nor can a secret variable that doesn't go there be found out about request by request.
+    let sni = brainproxy_core::http::client::sent_sni(args.req.sni.as_deref(), &target);
+    guard.vault.check_environments(req.as_bytes(), &target, sni.as_deref())?;
     let opts = args.req.send_options(guard.clone())?;
     // So is a server name the scope doesn't list, before a row could say it was sent.
     opts.check_sni(&target)?;
@@ -524,6 +540,7 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
         // What `fuzz resume` needs to start the run again as it was.
         "max_requests": args.max_requests,
         "auth": args.auth,
+        "environment": args.req.environment,
         "no_encode": args.no_encode,
         "send": {
             "timeout": args.req.timeout,
@@ -581,8 +598,9 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
             &config,
             req.as_bytes(),
         )?;
-        let request = stdin_request.then(|| req.as_bytes());
-        return spawn_background(project, home, run_id, request, &store, host_warning, out);
+        // So is one with variables: the child would replace them again, in what a value holds.
+        let request = (stdin_request || args.req.environment.is_some()).then(|| req.as_bytes());
+        return spawn_background(project, home, run_id, request, &store, variables, host_warning, out);
     }
 
     let run_id = match args.attach_run {
@@ -642,6 +660,7 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
         encode_payloads: !args.no_encode && !args.req.verbatim,
         max_requests: args.max_requests,
         auth: auth.clone(),
+        environment: args.req.environment.clone(),
         client: Some(client.clone()),
         last_extract,
         skip,
@@ -658,6 +677,9 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
             let mut summary = store.fuzz_summary(run_id, args.top)?;
             summary["outcome"] = json!(outcome);
             summary["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
+            if let Some(report) = variables {
+                summary["environment"] = report;
+            }
             if let Some(w) = host_warning {
                 summary["host_warning"] = json!(w);
             }
@@ -675,12 +697,27 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
     }
 }
 
+/// The request template `path` holds for `run`, and the run's target.
+fn attached(
+    project: &Path,
+    path: &str,
+    run: i64,
+) -> Result<(brainproxy_core::http::RawRequest, brainproxy_core::http::Target), Error> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| Error::InvalidInput(format!("cannot read the run's request file {path:?}: {e}")))?;
+    let info = Store::open(project)?.fuzz_run(run)?;
+    let target = brainproxy_core::http::Target::from_url(info["target"].as_str().unwrap_or_default())?;
+    Ok((brainproxy_core::http::RawRequest::from_bytes(bytes), target))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_background(
     project: &Path,
     home: &Path,
     run_id: i64,
     request: Option<&[u8]>,
     store: &Store,
+    variables: Option<Value>,
     host_warning: Option<String>,
     out: &Out,
 ) -> Result<(), Error> {
@@ -696,6 +733,9 @@ fn spawn_background(
         "log": log,
         "next": format!("brainproxy fuzz status {run_id}   (or: fuzz stop {run_id})"),
     });
+    if let Some(report) = variables {
+        data["environment"] = report;
+    }
     if let Some(w) = host_warning {
         data["host_warning"] = json!(w);
     }
@@ -807,6 +847,10 @@ fn resume(project: &Path, home: &Path, run: i64, out: &Out) -> Result<(), Error>
     let info = store.fuzz_run(run)?;
     let state = info["state"].as_str().unwrap_or("").to_string();
     if state == "paused" {
+        // The process that goes on with it may be a person's, with secrets an agent can't use.
+        if crate::mcp::in_tool_call() {
+            store.check_agent_placeholders(&store.fuzz_template(run)?)?;
+        }
         if !store.fuzz_transition(run, &["paused"], "running")? {
             return Err(Error::Conflict(format!("fuzz run {run} is {}", store.fuzz_state(run)?)));
         }
@@ -858,7 +902,7 @@ fn resume(project: &Path, home: &Path, run: i64, out: &Out) -> Result<(), Error>
         }
     };
     flag("target", &info["target"]);
-    for key in ["mode", "marker", "concurrency", "rate", "max_requests", "auth", "extract", "store"] {
+    for key in ["mode", "marker", "concurrency", "rate", "max_requests", "auth", "environment", "extract", "store"] {
         flag(&key.replace('_', "-"), &config[key]);
     }
     for key in ["stop_on_match", "no_encode"] {

@@ -1233,6 +1233,24 @@ select {
 .rule-dialog {
   width: min(960px, 100%);
 }
+.env-variables {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 8px 0;
+}
+.env-variable {
+  align-items: center;
+  padding: 3px 0;
+}
+.env-name {
+  min-width: 140px;
+}
+.env-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .rule-dialog-row {
   flex-wrap: wrap;
   padding-left: 0;

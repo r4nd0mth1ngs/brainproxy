@@ -31,6 +31,9 @@ Only use it against systems you are authorized to test.
   (CVE-2026-109618, CVE-2026-109619) has its own built-in check.
 - **Passive checks.** Feed and local checks with `scope: passive` look at the traffic you
   record and send nothing, next to the built-in passive rules.
+- **Environments.** Named sets of variables (`{{host}}`, `{{token}}`) for Replay, the
+  Fuzzer and match-and-replace rules. A secret one is sent only to the origins you name, and
+  history and reports hold a placeholder.
 - **Scripts where text isn't enough.** A JavaScript file of yours can compute a
   match-and-replace rule's replacement (sign each request, say), process fuzz payloads, or be
   a passive check that returns findings, or an active check that says what to send and judges
