@@ -11,6 +11,7 @@ mod compare_cmd;
 mod connection_cmd;
 mod crawl_cmd;
 mod engagement_cmd;
+mod environment_cmd;
 mod filters_cmd;
 mod fuzz_cmd;
 mod history_export;
@@ -132,6 +133,11 @@ enum Cmd {
     /// Which hosts the proxy intercepts, modifies, and records.
     #[command(subcommand)]
     Scope(proxy_cmd::ScopeCmd),
+
+    /// Environments: named sets of variables for requests (`send` and `fuzz run` with
+    /// --environment) and match-and-replace rules (`environment use`). Secret values are never shown.
+    #[command(subcommand)]
+    Environment(environment_cmd::EnvironmentCmd),
 
     /// Match-and-replace rules: applied to in-scope proxy traffic and, where a rule says so, to send, fuzz and scan requests
     /// and to WebSocket messages; `rules test` tries them without sending anything.
@@ -267,6 +273,9 @@ enum Cmd {
 struct SendArgs {
     #[command(flatten)]
     req: request_args::RequestArgs,
+    /// What `--environment` did, for the output.
+    #[arg(skip)]
+    variables: Option<Value>,
 
     /// Additional raw request file in the group: raced (--race), or sent after the primary in
     /// order (--sequence). Repeatable; '-' reads stdin once. Without --sequence, defaults --race
@@ -615,6 +624,7 @@ fn command_name(cmd: &Cmd) -> String {
             sse_cmd::SseCmd::Events { .. } => "sse events",
             sse_cmd::SseCmd::Event { .. } => "sse event",
         },
+        Cmd::Environment(c) => c.name(),
         Cmd::Scan(_) => "scan",
         Cmd::Crawl(_) => "crawl",
         Cmd::Import(c) => match c {
@@ -779,6 +789,7 @@ fn run(cli: Cli, out: &Out) -> Result<(), Error> {
         Cmd::ReportSummary(cmd) => report_cmd::summary(&cli.project, cmd, out)?,
         Cmd::Scope(cmd) => proxy_cmd::scope(&cli.project, cmd, out)?,
         Cmd::Connection(cmd) => connection_cmd::connection(&cli.project, cmd, out)?,
+        Cmd::Environment(cmd) => environment_cmd::environment(&cli.project, cmd, out)?,
         Cmd::Rules(cmd) => proxy_cmd::rules(&cli.project, cmd, out)?,
         Cmd::Intercept(cmd) => proxy_cmd::intercept(&cli.project, cmd, out)?,
         Cmd::Wordlists(cmd) => fuzz_cmd::wordlists(cmd, out)?,
@@ -826,7 +837,8 @@ fn send(project: &Path, mut args: SendArgs, out: &Out) -> Result<(), Error> {
     if stdin_count > 1 {
         return Err(Error::InvalidInput("stdin may be read only once across the primary request and --also".into()));
     }
-    let mut primary = args.req.prepare(None)?;
+    let mut variables = args.req.variables(project, None)?;
+    let mut primary = args.req.prepare(None, variables.as_mut())?;
     // A request built from --url says Connection: close (one request, one connection). Over the
     // connection a sequence keeps, it says keep-alive instead, unless -H or --remove-header set it.
     if matches!(args.sequence, Some(SequenceArg::Single))
@@ -842,7 +854,11 @@ fn send(project: &Path, mut args: SendArgs, out: &Out) -> Result<(), Error> {
         input.file = Some(file.clone());
         // A URL primary also supplies the default scheme for raw group members.
         input.scheme = group[0].1.scheme.clone();
-        group.push(input.prepare(None)?);
+        group.push(input.prepare(None, variables.as_mut())?);
+    }
+    args.variables = variables.map(|v| v.report());
+    if let Some(report) = &args.variables {
+        environment_cmd::warn_undefined(report, out);
     }
     let count = args.race.or_else(|| (!args.also.is_empty() && args.sequence.is_none()).then_some(1));
     // What the group is called in errors.
@@ -886,14 +902,18 @@ fn send(project: &Path, mut args: SendArgs, out: &Out) -> Result<(), Error> {
     for (req, target) in &group {
         require_in_scope(&guard, target)?;
         send_opts.check_sni(target)?;
+        guard.vault.check_environments(req.as_bytes(), target)?;
         let warning = mcp::check_host_header(&send_opts, req.as_bytes(), target, args.req.host_header_test, out)?;
         host_warning = host_warning.or(warning);
     }
     // Match-and-replace rules that list send apply to each request as given, before a session
     // is applied to it (the proxy's order). The checks above were of the request as given; the
     // client checks what goes out.
-    let rules =
-        brainproxy_core::rules::EngineRules::load(&Store::open(project)?, brainproxy_core::rules::Engine::Send)?;
+    let rules = brainproxy_core::rules::EngineRules::load_with(
+        &Store::open(project)?,
+        brainproxy_core::rules::Engine::Send,
+        args.req.environment.as_deref(),
+    )?;
     let mut ruled = Vec::new();
     if let Some(rules) = &rules {
         for (req, target) in group.iter_mut() {
@@ -1087,6 +1107,9 @@ fn send(project: &Path, mut args: SendArgs, out: &Out) -> Result<(), Error> {
     } else if let Some(warning) = unkept {
         data["warning"] = json!(warning);
     }
+    if let Some(report) = &args.variables {
+        data["environment"] = report.clone();
+    }
     if let Some(w) = host_warning {
         data["host_warning"] = json!(w);
     }
@@ -1276,6 +1299,9 @@ fn race(
         "results": items,
         "hint": "Different statuses/lengths for identical requests suggest a race window; inspect with history show ID or diff ID1 ID2. duration_ms counts from the release of the final bytes. Every recorded row is tagged race:RACE_ID.",
     });
+    if let Some(report) = &args.variables {
+        data["environment"] = report.clone();
+    }
     // A rule whose script failed left that member's request as it was.
     let rule_errors: Vec<Value> = ruled
         .iter()
@@ -1385,6 +1411,7 @@ fn schema_json() -> Value {
             {"name": "rule_edits", "description": "What match-and-replace rules changed in a history row's exchange: the request before them and the response after (see history show).", "columns": cols(store::RULE_EDIT_COLUMNS)},
             {"name": "setting_changes", "description": "Who saved which setting (scope, rules, intercept, connection, ...) and when; the values themselves are not logged.", "columns": cols(store::SETTING_CHANGE_COLUMNS)},
             {"name": "auth_profiles", "description": "Login profiles (profile JSON) and their stored session state (state JSON: cookies, token, logged_in). Not readable with query (it holds secrets); use auth list / auth show (redacted), which also say who saved the profile (profile.origin), its rules and macros (origin), and its session (session_origin)."},
+            {"name": "environments", "description": "Environments and their variables. Not readable with query (it holds secrets); use environment list / environment show (a secret's value is never shown), which also say who changed each last (origin)."},
             {"name": "authz_results", "description": "Access-control test results: one row per request and identity (authz run). Join history ON history.id = authz_results.history_id (or baseline_history_id).", "columns": cols(brainproxy_core::authz::AUTHZ_RESULT_COLUMNS)},
             {"name": "jobs", "description": "Background jobs (crawl, active scan, authz run).", "columns": cols(brainproxy_core::jobs::JOB_COLUMNS)},
             {"name": "oob_payloads", "description": "Out-of-band payload tokens: from active rules (source scan) or `oob payload` (manual).", "columns": cols(brainproxy_core::oob::PAYLOAD_COLUMNS)},

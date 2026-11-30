@@ -138,7 +138,7 @@ pub async fn single_packet(client: &Client, target: &Target, requests: Vec<Vec<u
     for r in &requests {
         let filled = client.fill_auth(r, target).await?;
         client.check_host(&filled, target)?;
-        converted.push(H2Request::from_raw(&filled, target)?);
+        converted.push(H2Request::from_raw(&filled, target).map_err(|e| client.without_secrets(e))?);
     }
     // Recorded with the auth placeholders, not the values sent.
     let recorded: Vec<Vec<u8>> =

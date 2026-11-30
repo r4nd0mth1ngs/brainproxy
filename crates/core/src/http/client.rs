@@ -536,11 +536,31 @@ impl Client {
         }
         let hosts = self.opts.foreign_hosts(bytes, target);
         let Some(first) = hosts.first() else { return Ok(()) };
+        // What is found can quote the request, which has its secrets in it by now.
+        let first = match self.quotes_secret(first) {
+            true => "(what the request makes of a secret variable's value)",
+            false => first,
+        };
         if self.opts.host == HostPolicy::Refuse {
             return Err(Error::OutOfScope(format!("Host {first}{REFUSED_HOST}")));
         }
-        let _ = self.pool.foreign.set(first.clone());
+        let _ = self.pool.foreign.set(first.to_string());
         Ok(())
+    }
+
+    fn quotes_secret(&self, text: &str) -> bool {
+        self.opts.guard.as_ref().is_some_and(|g| g.vault.quotes_environments(text))
+    }
+
+    /// `e`, an error of sending a request, without the request in it when it quotes a secret
+    /// variable's value: an error goes into history, output and logs, which hold placeholders.
+    pub(crate) fn without_secrets(&self, e: Error) -> Error {
+        if !self.quotes_secret(&e.to_string()) {
+            return e;
+        }
+        let said = "the request can't be sent with a secret variable's value in it (the reason quotes the value, so \
+                    it isn't shown)";
+        Error::from_kind(e.kind(), said).unwrap_or_else(|| Error::InvalidInput(said.into()))
     }
 
     /// Connections opened so far (pooled reuse doesn't count).
@@ -656,6 +676,10 @@ impl Client {
     /// its head, and the body comes with it to read as it arrives (the proxy relays it). The
     /// timeout covers the time to the head only.
     pub async fn send_live(&self, req: &RawRequest, target: &Target) -> Result<(Exchange, Option<LiveBody>)> {
+        Box::pin(self.send_one(req, target)).await.map_err(|e| self.without_secrets(e))
+    }
+
+    async fn send_one(&self, req: &RawRequest, target: &Target) -> Result<(Exchange, Option<LiveBody>)> {
         let started = Instant::now();
         let deadline = started + self.opts.timeout;
         let wants_h3 = self.tries_h3(req);
@@ -764,10 +788,11 @@ impl Client {
     async fn exchange_with(&self, bytes: &[u8], target: &Target, method: &str, live: bool) -> Result<(Conn, Vec<u8>)> {
         let bytes = &*self.fill_auth(bytes, target).await?;
         self.check_host(bytes, target)?;
-        match self.platform_cred(target, bytes) {
+        let exchanged = match self.platform_cred(target, bytes) {
             Some(cred) => self.exchange_platform(&cred, bytes, target, method, live).await,
             None => self.exchange_once(bytes, target, method, live).await,
-        }
+        };
+        exchanged.map_err(|e| self.without_secrets(e))
     }
 
     async fn exchange_once(&self, bytes: &[u8], target: &Target, method: &str, live: bool) -> Result<(Conn, Vec<u8>)> {

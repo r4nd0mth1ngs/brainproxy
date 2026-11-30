@@ -213,7 +213,7 @@ pub fn split_head_body(bytes: &[u8]) -> (&[u8], &[u8]) {
 }
 
 /// Like [`split_head_body`] but also accepts `\n\n` as the separator.
-fn split_head_body_lenient(bytes: &[u8]) -> (&[u8], &[u8]) {
+pub(crate) fn split_head_body_lenient(bytes: &[u8]) -> (&[u8], &[u8]) {
     let crlf = find(bytes, b"\r\n\r\n").map(|i| (i, 4));
     let lf = find(bytes, b"\n\n").map(|i| (i, 2));
     let best = match (crlf, lf) {

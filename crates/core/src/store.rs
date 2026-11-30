@@ -18,7 +18,7 @@ use crate::http::{Exchange, Target};
 
 /// The schema this build writes. A proxy records it when it starts, so `proxy status` can tell
 /// one started by an older build.
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
 
 /// The most history rows [`Store::prune_unreferenced`] deletes in one transaction.
 pub const PRUNE_CHUNK: usize = 500;
@@ -162,6 +162,9 @@ ALTER TABLE suppressions ADD COLUMN param_regex TEXT;
 ALTER TABLE findings ADD COLUMN rated_by INTEGER;
 ";
 
+/// Tables that hold secrets, which `query` can't read.
+const SECRET_TABLES: &[&str] = &["auth_profiles", "environments"];
+
 /// Column documentation for the log of setting changes.
 pub const SETTING_CHANGE_COLUMNS: &[(&str, &str, &str)] = &[
     ("id", "INTEGER", "Change id, increasing"),
@@ -189,7 +192,7 @@ pub(crate) fn saved_name<'a>(what: &str, name: &'a str) -> Result<&'a str> {
     Ok(name)
 }
 
-const BUMP_SETTINGS_VERSION: &str = "INSERT INTO meta (key, value) VALUES ('settings_version', '1')
+pub(crate) const BUMP_SETTINGS_VERSION: &str = "INSERT INTO meta (key, value) VALUES ('settings_version', '1')
      ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1";
 
 /// A record's revision for an edit's `--if-revision`: a fingerprint of it as stored (16 hex
@@ -714,7 +717,7 @@ impl Store {
         // Agent-written SQL must not read stored passwords, API-key headers or session tokens.
         conn.authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| match ctx.action {
             rusqlite::hooks::AuthAction::Read { table_name, .. }
-                if table_name.eq_ignore_ascii_case("auth_profiles") =>
+                if SECRET_TABLES.iter().any(|t| table_name.eq_ignore_ascii_case(t)) =>
             {
                 rusqlite::hooks::Authorization::Deny
             }
@@ -822,6 +825,11 @@ impl Store {
         }
         if version < 23 {
             add_missing_columns(&self.conn, SCHEMA_V23)?;
+        }
+        // A version of its own, rather than one of the extras below: an older build's `query`
+        // doesn't know to keep the environments' secrets from an agent, so it must refuse.
+        if version < 24 {
+            self.conn.execute_batch(crate::environment::SCHEMA)?;
         }
         if version < SCHEMA_VERSION {
             self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -1634,6 +1642,13 @@ impl Store {
     /// come back as `{"base64": ...}`.
     pub fn query(&self, sql: &str, params: &[String], limit: usize, max_cell: usize) -> Result<QueryResult> {
         let mut stmt = self.conn.prepare(sql).map_err(|e| {
+            if e.to_string().contains("access to environments.") {
+                return Error::InvalidInput(
+                    "SQL: environments can't be read with query because it holds secrets; use `environment list` or \
+                     `environment show NAME` (without their values)"
+                        .into(),
+                );
+            }
             if e.to_string().contains("access to auth_profiles.") {
                 return Error::InvalidInput(
                     "SQL: auth_profiles can't be read with query because it holds passwords, headers and session \
@@ -2161,6 +2176,37 @@ mod tests {
         assert_eq!(store.sse_stream(stream).unwrap().history_id, Some(1));
         assert_eq!(store.prune_unreferenced(&[1]).0, 0);
         drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_on_v23_gets_environments_and_an_older_build_refuses_one_with_them() {
+        let dir = std::env::temp_dir().join(format!("bp-store-v23-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.bpdb");
+        {
+            let store = Store::open(&path).unwrap();
+            sample(&store);
+            store.conn.execute_batch("DROP TABLE environments; PRAGMA user_version = 23;").unwrap();
+        }
+        let mut store = Store::open(&path).unwrap();
+        // Higher than the version of every build whose `query` would show the table.
+        assert!(store.schema_version().unwrap() >= 24);
+        assert_eq!(store.count().unwrap(), 1, "what was recorded stays");
+        assert!(store.environments().unwrap().is_empty());
+        store.environment_create("staging").unwrap();
+        // Opened again, with nothing left to migrate, it is still there; and `query` can't read it.
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.environment("staging").unwrap().origin.as_deref(), Some("cli"));
+        drop(store);
+        let read_only = Store::open_read_only(&path).unwrap();
+        for sql in ["SELECT name FROM environments", "SELECT (SELECT variables FROM Environments)"] {
+            let e = read_only.query(sql, &[], 1, 10).unwrap_err().to_string();
+            assert!(e.contains("environments can't be read with query"), "{e}");
+        }
+        drop(read_only);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use brainproxy_core::authz::live::{Live, LiveOptions};
 use brainproxy_core::authz::{AuthzConfig, ANONYMOUS, DEFAULT_EXCLUDE};
+use brainproxy_core::environment::Environment;
 use brainproxy_core::http::{RawRequest, SendOptions, Target};
 use brainproxy_core::jobs::{is_finished, JobControl};
 use brainproxy_core::proxy::config::breaks_head;
@@ -604,6 +605,9 @@ pub enum RulesCmd {
         /// row's, else the request's Host header.
         #[arg(long)]
         target_host: Option<String>,
+        /// Use this environment's variables, in place of those of the one in use.
+        #[arg(long, value_name = "NAME")]
+        environment: Option<String>,
         /// Print only the message after the rules (with --history: the request, or with
         /// --message response the response).
         #[arg(long)]
@@ -1356,8 +1360,9 @@ pub fn proxy(project: &Path, home: &Path, cmd: ProxyCmd, out: &Out) -> Result<()
                 "pending_intercepts": pending,
                 "intercept_enabled": intercept.enabled,
                 "rules_enabled": rules.iter().filter(|r| r.enabled && !breaks_head(r)).count(),
-                // Saved before line breaks in a head replacement were refused: left out.
-                "rules_skipped": skipped_rules(&rules),
+                // Saved before line breaks in a head replacement were refused, or they can't be
+                // applied now (a script that changed, a secret variable with no value): left out.
+                "rules_skipped": skipped_rules(&rules, store.rules_environment(None)?.as_ref()),
                 "scope": scope,
                 "recording_last_change": changes.recent(1).first(),
                 "recording_narrowed_by_agent": narrowed,
@@ -2607,10 +2612,17 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
     let mut edited = None;
     match cmd {
         RulesCmd::List => {
-            let skipped = skipped_rules(&rules);
+            let environment = store.rules_environment(None)?;
+            let skipped = skipped_rules(&rules, environment.as_ref());
             let failures = rule_failures(&store, &rules);
-            let data =
-                json!({"rules": rules, "skipped": skipped, "failures": failures, "revisions": rule_revisions(&rules)});
+            let data = json!({
+                "rules": rules,
+                "skipped": skipped,
+                "failures": failures,
+                "revisions": rule_revisions(&rules),
+                "environment": environment.as_ref().map(|e| &e.name),
+                "undefined_variables": undefined_variables(&rules, environment.as_ref()),
+            });
             out.ok(data, || {
                 let mut text = serde_json::to_string_pretty(&rules).unwrap_or_default();
                 for s in skipped.as_array().into_iter().flatten() {
@@ -2644,11 +2656,14 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
             replace,
             options,
             target_host,
+            environment,
             raw,
             max_body,
         } => {
             let draft = location.map(|l| rule_from(&l, pattern, replace, options, false)).transpose()?;
-            let test = RuleTest { file, history, message, engine: Engine::parse(&engine)?, picked, draft, target_host };
+            let environment = store.rules_environment(environment.as_deref())?;
+            let engine = Engine::parse(&engine)?;
+            let test = RuleTest { file, history, message, engine, picked, draft, target_host, environment };
             return test_rules(&store, &rules, test, raw, max_body, out);
         }
         RulesCmd::Add { location, pattern, replace, options, comment, disabled, host_header_test } => {
@@ -2860,11 +2875,14 @@ pub fn rules(project: &Path, cmd: RulesCmd, out: &Out) -> Result<(), Error> {
     // What a rule's script last failed on says nothing of a rule that is gone, or that was
     // switched off or on, or changed, since.
     brainproxy_core::rules::forget_failures(&store, |id| rules.iter().any(|r| r.id == id) && !touched.contains(&id))?;
+    let environment = store.rules_environment(None)?;
     let mut data = json!({
         "rules": rules,
-        "skipped": skipped_rules(&rules),
+        "skipped": skipped_rules(&rules, environment.as_ref()),
         "failures": rule_failures(&store, &rules),
         "revisions": rule_revisions(&rules),
+        "environment": environment.as_ref().map(|e| &e.name),
+        "undefined_variables": undefined_variables(&rules, environment.as_ref()),
     });
     if let Some(i) = edited {
         data["rule"] = json!(rules[i]);
@@ -2947,6 +2965,8 @@ struct RuleTest {
     picked: Vec<u32>,
     draft: Option<Rule>,
     target_host: Option<String>,
+    /// The environment whose variables the rules use.
+    environment: Option<Environment>,
 }
 
 /// `rules test`: applies rules to a message and shows what they made of it. Nothing is sent
@@ -3054,7 +3074,10 @@ fn test_rules(
     // by id is what is being tested, so that is an error.
     let mut skipped = Vec::new();
     for rule in &tried {
-        match brainproxy_core::rules::script_problem(rule) {
+        let environment = test.environment.as_ref();
+        let problem = brainproxy_core::rules::script_problem(rule)
+            .or_else(|| brainproxy_core::rules::variable_problem(rule, environment));
+        match problem {
             Some(why) if chosen => return Err(Error::InvalidInput(format!("rule {}: {why}", rule.id))),
             Some(why) => skipped.push(json!({"id": rule.id, "reason": why})),
             None => {}
@@ -3078,7 +3101,7 @@ fn test_rules(
             // A chosen rule for the other kind of traffic (a WebSocket rule on a request) can't apply.
             .filter(|r| !chosen || (r.location == RuleLocation::WsMessage) == engine.is_ws())
             .collect();
-        let set = RuleSet::compile(&rules)?;
+        let set = RuleSet::compile_with(&rules, test.environment.as_ref())?;
         let ruled: Ruled = match kind {
             MessageArg::Request => set.request(engine, &host, bytes),
             MessageArg::Response => set.response(engine, &host, &answered, bytes),
@@ -3136,6 +3159,10 @@ fn test_rules(
     }
     let mut data = Value::Object(results);
     data["host"] = json!(host);
+    if let Some(e) = &test.environment {
+        data["environment"] = json!(e.name);
+        data["undefined_variables"] = undefined_variables(&tried, Some(e));
+    }
     data["tried"] = json!(tried.iter().map(|r| r.id).collect::<Vec<_>>());
     if !skipped.is_empty() {
         data["skipped"] = json!(skipped);
@@ -3156,16 +3183,31 @@ fn rule_failures(store: &Store, rules: &[Rule]) -> Value {
     Value::Array(failures.collect())
 }
 
-/// The rules the proxy leaves out when it loads them (see [`breaks_head`], and for a rule's
-/// script [`script_problem`]), with why.
+/// The variables each rule's replacement names that `environment`, the one its rules use,
+/// doesn't have: `[{"id", "names"}]`. They are written as they are.
+fn undefined_variables(rules: &[Rule], environment: Option<&Environment>) -> Value {
+    let Some(environment) = environment else { return json!([]) };
+    let undefined = rules.iter().filter_map(|r| {
+        let mut names = brainproxy_core::environment::names(&r.replace);
+        names.retain(|n| environment.variables.iter().all(|v| v.name != *n));
+        (!names.is_empty()).then(|| json!({"id": r.id, "names": names}))
+    });
+    Value::Array(undefined.collect())
+}
+
+/// The rules the proxy leaves out when it loads them (see [`breaks_head`], for a rule's
+/// script [`script_problem`], and for its variables [`variable_problem`]), with why.
 ///
 /// [`script_problem`]: brainproxy_core::rules::script_problem
-fn skipped_rules(rules: &[Rule]) -> Value {
+/// [`variable_problem`]: brainproxy_core::rules::variable_problem
+fn skipped_rules(rules: &[Rule], environment: Option<&Environment>) -> Value {
     let skipped = rules.iter().filter_map(|r| {
         let reason = if breaks_head(r) {
             "its replacement holds a line break or NUL, which would start another header".to_string()
         } else {
-            brainproxy_core::rules::script_problem(r).filter(|_| r.enabled)?
+            brainproxy_core::rules::script_problem(r)
+                .or_else(|| brainproxy_core::rules::variable_problem(r, environment))
+                .filter(|_| r.enabled)?
         };
         Some(json!({"id": r.id, "reason": reason}))
     });
@@ -3186,15 +3228,33 @@ fn check_rule_host(store: &Store, rule: &Rule, test: bool, out: &Out) -> Result<
         .filter_map(|e| Target::from_url(&e.replacen("*.", "www.", 1)).ok())
         .map(|t| t.host)
         .collect();
-    crate::mcp::check_host_setting(&format!("rule {}", rule.id), rule_host(&guard, &names, rule), test, out)
+    // Judged by what it writes with the variables there are now. An agent's rule is checked
+    // again on each request, as is one whose variables an agent set.
+    let environment = store.rules_environment(None)?;
+    if let Some(why) = brainproxy_core::rules::variable_problem(rule, environment.as_ref()) {
+        // Refused to an agent, whose rule could be let in by another change later.
+        if crate::mcp::in_tool_call() {
+            return Err(Error::InvalidInput(format!("rule {}: {why}", rule.id)));
+        }
+    }
+    let host = rule_host(&guard, &names, rule, environment.as_ref());
+    crate::mcp::check_host_setting(&format!("rule {}", rule.id), host, test, out)
 }
 
 /// The Host the scope doesn't list that a request rule would put on requests: one its
 /// replacement writes (a Host header's line or value, or an absolute URL in the request line or
 /// path), or one it makes of the Host of a request to one of `names`. A rule can match anything,
 /// so this is no proof: a rule that rewrites only requests these don't look like isn't caught.
-fn rule_host(guard: &std::sync::Arc<brainproxy_core::guard::Guard>, names: &[String], rule: &Rule) -> Option<String> {
+/// `environment`'s variables are in the replacement, as they will be in what it writes.
+fn rule_host(
+    guard: &std::sync::Arc<brainproxy_core::guard::Guard>,
+    names: &[String],
+    rule: &Rule,
+    environment: Option<&Environment>,
+) -> Option<String> {
     use brainproxy_core::http::client::unlisted_host;
+    let compiled = brainproxy_core::rules::compile_rules_with(&[Rule { enabled: true, ..rule.clone() }], environment);
+    let rule = &brainproxy_core::rules::with_variables(rule, environment);
     let replace = rule.replace.trim();
     // A URL in what is written into the request line.
     let url_host = || {
@@ -3256,7 +3316,7 @@ fn rule_host(guard: &std::sync::Arc<brainproxy_core::guard::Guard>, names: &[Str
     if copied {
         return made();
     }
-    let compiled = brainproxy_core::proxy::config::compile_rules(&[Rule { enabled: true, ..rule.clone() }]).ok()?;
+    let compiled = compiled.ok()?;
     let opts = SendOptions { guard: Some(guard.clone()), ..Default::default() };
     names.iter().find_map(|name| {
         let host = if name.contains(':') { format!("[{name}]") } else { name.clone() };

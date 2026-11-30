@@ -122,6 +122,10 @@ const EXCLUDED: &[&str] = &[
     // Every program on the machine would trust whatever the CA signs: a person decides that, in
     // the app or a terminal. It refuses a tool call too.
     "ca install-system",
+    // Which environment a person's rules use is their choice, and one an agent would remove may
+    // be theirs: it gives its own commands --environment. Both refuse a tool call too.
+    "environment use",
+    "environment remove",
 ];
 
 /// Set on every command a tool call runs, so a command can refuse what an agent must not
@@ -131,7 +135,7 @@ const CHILD_ENV: &str = brainproxy_core::provenance::MCP_ENV;
 
 /// Environment variables a command run by an agent may read secrets from: the prefix the
 /// app uses, so a person decides what the server's environment offers.
-pub(crate) const SECRET_ENV_PREFIX: &str = "BRAINPROXY_SECRET_";
+pub(crate) const SECRET_ENV_PREFIX: &str = brainproxy_core::environment::SECRET_ENV_PREFIX;
 
 /// Whether this command runs for an MCP tool call.
 pub(crate) fn in_tool_call() -> bool {
@@ -631,6 +635,16 @@ const HINTS: &[(&str, Hints)] = &[
     ("scope add", SET),
     ("scope clear", REPLACE),
     ("scope check", READ),
+    ("environment list", READ),
+    ("environment show", READ),
+    ("environment create", ADD),
+    // Running it again fails: the old name is gone.
+    ("environment rename", ADD),
+    // Replaces a variable's value.
+    ("environment set", REPLACE),
+    ("environment unset", REPLACE),
+    ("environment remove", REPLACE),
+    ("environment use", SET),
     ("rules list", READ),
     ("rules add", ADD),
     // Overwrites the rule; the old one isn't kept.
@@ -1684,6 +1698,12 @@ mod tests {
             "authz run --skip_paths",
             "ca export --out",
             "checks update --source",
+            // An environment's name (`environment list`), where others take a Postman file.
+            "send --environment",
+            "fuzz run --environment",
+            "rules test --environment",
+            "environment set --environment",
+            "environment unset --environment",
             "crawl --max_per_path",
             "crawl --path_prefix",
             "findings issue merge --from",

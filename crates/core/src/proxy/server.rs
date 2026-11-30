@@ -561,14 +561,18 @@ async fn reload(ctx: &Arc<Ctx>) {
                 Err(e) => eprintln!("brainproxy: live authz skip paths not reloaded: {e}"),
             }
         }
+        // The environment in use, as it is now: its variables go in the rules below, and its
+        // secrets in the vault, which fills in their placeholders.
+        let environment = store.rules_environment(None)?;
         // Connection options and platform credentials go to the guard every client shares.
         if let Some(g) = &c.guard {
+            store.environments_fill_vault(&g.vault)?;
             g.net.set(store.connection_compiled()?);
         }
         Ok(Some(Live {
             version,
             scope: scope.compile()?,
-            rules: RuleSet::compile(&rules)?,
+            rules: RuleSet::compile_with(&rules, environment.as_ref())?,
             rule_failures: crate::rules::FailureLog::of(&store),
             intercept: intercept.compile()?,
         }))
@@ -1288,7 +1292,7 @@ async fn handle_request(ctx: &Arc<Ctx>, target: &Target, mut request: Vec<u8>, h
     // The request as the client sent it, when a rule changed it.
     let mut original_request = None;
     if in_scope {
-        let ruled = live.rules.request(Engine::Proxy, &target.host, request);
+        let ruled = live.rules.request_to(Engine::Proxy, target, request);
         live.rule_failures.note(Engine::Proxy, &ruled.failed);
         // A request rule's script blocked or answered it: it isn't sent, nor held in intercept.
         if let Some(stopped) = &ruled.stopped {

@@ -585,6 +585,9 @@ struct VaultEntry {
     origins: Vec<String>,
     /// A query key: filled only into the request line, for `origins`.
     request_line: bool,
+    /// An environment's secret variable (see [`Vault::check_environments`]): `header` and
+    /// `origins` both hold.
+    environment: bool,
 }
 
 /// Values of per-run macro placeholders kept at most; older ones fall back to the
@@ -603,6 +606,59 @@ struct VaultInner {
     totp: HashMap<String, crate::totp::Generator>,
     /// When each of them last went out in a request.
     totp_sent: HashMap<String, TotpUse>,
+}
+
+impl VaultInner {
+    /// See [`Vault::check_environments`].
+    fn check_environments(&self, raw: &[u8], target: &Target) -> Result<()> {
+        use crate::environment::{no_place, placeholders, MARK};
+        if find(raw, MARK.as_bytes()).is_none() {
+            return Ok(());
+        }
+        let origin = target.origin();
+        let check = |ph: &str, in_line: bool, header: Option<&str>, wrong: Option<&str>| {
+            let no = |why: String| Err(Error::InvalidInput(format!("{ph}: {why}; not sent")));
+            let Some(e) = self.entries.get(ph).filter(|e| e.environment) else {
+                let only = match crate::provenance::origin() {
+                    "mcp" => format!(
+                        " (an agent can use only those read from {}* environment variables)",
+                        crate::environment::SECRET_ENV_PREFIX
+                    ),
+                    _ => String::new(),
+                };
+                return no(format!(
+                    "no value for this secret variable: it or its environment was removed or renamed, or the \
+                     environment variable it is read from isn't set{only}"
+                ));
+            };
+            if !e.origins.contains(&origin) {
+                return no(format!("this secret is sent only to {}, not {origin}", e.origins.join(", ")));
+            }
+            if let Some(why) = wrong {
+                return no(why.to_string());
+            }
+            // It would end the request's target, so what follows would be read as more of the line.
+            if in_line && e.value.contains(|c: char| c.is_whitespace() || c.is_control()) {
+                return no("its value holds a space or a control character, which a URL can't hold".into());
+            }
+            match &e.header {
+                Some(only) if header != Some(only) => no(format!("this secret goes only in the {only} header")),
+                _ => Ok(()),
+            }
+        };
+        let (head, body) = split_head_body(raw);
+        for (i, line) in head.split_inclusive(|&b| b == b'\n').enumerate() {
+            for (at, ph) in placeholders(line) {
+                let colon = line.iter().position(|&b| b == b':').filter(|&c| i > 0 && c < at);
+                let name = colon.map(|c| String::from_utf8_lossy(&line[..c]).trim().to_ascii_lowercase());
+                check(&ph, i == 0, name.as_deref(), no_place(line, i == 0, at))?;
+            }
+        }
+        for (_, ph) in placeholders(body) {
+            check(&ph, false, None, None)?;
+        }
+        Ok(())
+    }
 }
 
 /// A one-time code as it went out: its time step, and how far into its period that was.
@@ -653,8 +709,43 @@ impl Vault {
             header: header.map(|h| h.trim().to_ascii_lowercase()),
             origins,
             request_line: false,
+            environment: false,
         };
         self.0.lock().unwrap().entries.insert(ph, entry);
+    }
+
+    /// Registers the environments' secret variables, in place of the ones there were.
+    pub(crate) fn put_environments(&self, secrets: Vec<crate::environment::VaultSecret>) {
+        let mut inner = self.0.lock().unwrap();
+        inner.entries.retain(|_, e| !e.environment);
+        for s in secrets {
+            let entry = VaultEntry {
+                value: s.value,
+                header: s.header,
+                origins: s.origins,
+                request_line: false,
+                environment: true,
+            };
+            inner.entries.insert(s.placeholder, entry);
+        }
+    }
+
+    /// Whether `text`, something said of a request as it goes out, quotes a secret variable's
+    /// value: as it is, or escaped as an error's `{:?}` escapes it.
+    pub(crate) fn quotes_environments(&self, text: &str) -> bool {
+        let inner = self.0.lock().unwrap();
+        inner.entries.values().filter(|e| e.environment).any(|e| {
+            let escaped = format!("{:?}", e.value);
+            text.contains(&e.value) || text.contains(escaped.trim_matches('"'))
+        })
+    }
+
+    /// Refuses a request with a secret variable's placeholder that can't be filled in there:
+    /// one with no value, or not sent to `target`, or outside its header, or where a secret
+    /// never goes (see [`crate::environment::no_place`]). Nothing is sent; a command checks
+    /// before it does anything, and every request is checked again as it goes out.
+    pub fn check_environments(&self, raw: &[u8], target: &Target) -> Result<()> {
+        self.0.lock().unwrap().check_environments(raw, target)
     }
 
     /// The value behind a session placeholder that belongs in one header (a cookie, the
@@ -662,13 +753,13 @@ impl Vault {
     /// password, macro value or query key, which may only be filled in as a request goes out.
     pub(crate) fn session_value(&self, ph: &str) -> Option<String> {
         let inner = self.0.lock().unwrap();
-        inner.entries.get(ph).filter(|e| e.header.is_some()).map(|e| e.value.clone())
+        inner.entries.get(ph).filter(|e| e.header.is_some() && !e.environment).map(|e| e.value.clone())
     }
 
     /// Lets an anywhere value (password, macro value) also go to `origin`.
     pub(crate) fn allow(&self, ph: &str, origin: &str) {
         if let Some(e) = self.0.lock().unwrap().entries.get_mut(ph) {
-            if e.header.is_none() && !e.origins.iter().any(|o| o == origin) {
+            if e.header.is_none() && !e.environment && !e.origins.iter().any(|o| o == origin) {
                 e.origins.push(origin.to_string());
             }
         }
@@ -681,7 +772,8 @@ impl Vault {
         let mut inner = self.0.lock().unwrap();
         for enc in [Enc::Raw, Enc::Form, Enc::Json] {
             let value = encode(&var.value, enc);
-            let entry = VaultEntry { value, header: None, origins: var.origins.clone(), request_line: false };
+            let origins = var.origins.clone();
+            let entry = VaultEntry { value, header: None, origins, request_line: false, environment: false };
             let run = placeholder(profile, &crate::session::var_kind(&var.name, Some(var.run), enc));
             if inner.entries.insert(run.clone(), entry.clone()).is_none() {
                 inner.runs.push_back(run);
@@ -718,6 +810,7 @@ impl Vault {
                 header: None,
                 origins: q.origins.iter().filter_map(|o| Target::from_url(o).ok()).map(|t| t.origin()).collect(),
                 request_line: true,
+                environment: false,
             };
             self.0.lock().unwrap().entries.insert(placeholder(&p.name, &format!("query:{}", q.name)), entry);
         }
@@ -769,7 +862,8 @@ impl Vault {
             let more: Vec<String> = old.origins.iter().filter(|o| !origins.contains(o)).cloned().collect();
             origins.extend(more);
         }
-        let entry = VaultEntry { value: generator.now(), header: None, origins, request_line: false };
+        let entry =
+            VaultEntry { value: generator.now(), header: None, origins, request_line: false, environment: false };
         inner.entries.insert(ph.clone(), entry);
         inner.totp.insert(ph, generator);
     }
@@ -915,6 +1009,7 @@ impl Vault {
             return Ok(Cow::Borrowed(raw));
         }
         let mut inner = self.0.lock().unwrap();
+        inner.check_environments(raw, target)?;
         // One-time codes are worked out now: a request re-sent from history gets a current one.
         let codes: Vec<(String, crate::totp::Generator)> = inner
             .totp
@@ -931,7 +1026,8 @@ impl Vault {
         let inner = inner;
         let origin = target.origin();
         let to_origin = |e: &VaultEntry| e.header.is_none() && e.origins.iter().any(|o| o == &origin);
-        let anywhere = |e: &VaultEntry| !e.request_line && to_origin(e);
+        // Where an environment's secrets stand was checked above.
+        let anywhere = |e: &VaultEntry| e.environment || (!e.request_line && to_origin(e));
         let (head, body) = split_head_body(raw);
         let mut out = Vec::with_capacity(raw.len());
         for (i, line) in head.split_inclusive(|&b| b == b'\n').enumerate() {
@@ -947,7 +1043,13 @@ impl Vault {
         let new_body = fill(&inner.entries, &Default::default(), body, false, anywhere)?;
         let body_changed = new_body != body;
         out.extend(new_body);
-        if body_changed {
+        // A request with no Content-Length whose body holds a secret variable was given
+        // without one on purpose (`--remove-header`): it isn't added.
+        let has_length = || {
+            let head = RawRequest::from_bytes(head.to_vec()).head();
+            head.is_ok_and(|h| h.headers.iter().any(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")))
+        };
+        if body_changed && (has_length() || find(body, crate::environment::MARK.as_bytes()).is_none()) {
             out = RawRequest::from_bytes(out).update_content_length().into_bytes();
         }
         if find(&out, MARK.as_bytes()).is_some() {
@@ -1007,7 +1109,7 @@ fn fill(
                 let ph = String::from_utf8_lossy(&rest[..j]).into_owned();
                 return Err(Error::InvalidInput(format!(
                     "the value for {ph} holds a line break or NUL, which would start another header: not \
-                     sent (log in again, or check what the profile learns its values from)"
+                     sent (log in again, or check where the value comes from)"
                 )));
             }
             (Some(e), Some(j)) => {

@@ -69,7 +69,7 @@ pub enum TabsCmd {
         wait (seconds, at most 86400) and until (regex) are for ws tabs; a message is a string (text) or \
         {\"hex\": \"...\"} or {\"base64\": \"...\"} (binary, kept as typed and decoded when sent); options holds how a tab sends: \
         {\"http2\", \"http3\", \"verbatim\", \"crlfBody\" (http tabs), \"sni\", \"timeout\" (seconds, at most 86400), \
-        \"verifyTls\"}, never noStore; marks (http tabs, at most 20) are parts of the request the app \
+        \"verifyTls\", \"environment\" (http tabs: whose variables it uses)}, never noStore; marks (http tabs, at most 20) are parts of the request the app \
         highlights, [{\"at\": N, \"text\": \"...\"}] (at: where it started, in UTF-16 units with line breaks as \\n; the app finds the text again if it moved), and finding \
         the id of the finding the request attacks, which the app compares with its baseline; active is the index of the tab shown \
         (with --append, among the tabs given). Text is stored as given, auth placeholders included: write \
@@ -162,6 +162,9 @@ struct TabOptions {
     /// `--verify-tls`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     verify_tls: bool,
+    /// `--environment` (HTTP tabs). Its name only: that it exists is checked when it's sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    environment: Option<String>,
     /// Read only to refuse it (see above); never stored.
     #[serde(default, skip_serializing)]
     no_store: Option<Value>,
@@ -174,6 +177,15 @@ impl TabOptions {
         }
         if kind == Kind::Ws && (self.http2 || self.http3 || self.verbatim || self.crlf_body) {
             return Err("http2, http3, verbatim and crlfBody are for HTTP tabs".into());
+        }
+        if let Some(name) = &self.environment {
+            if kind == Kind::Ws {
+                return Err("environment is for HTTP tabs".into());
+            }
+            brainproxy_core::environment::check_name(name).map_err(|e| e.to_string())?;
+            if self.verbatim {
+                return Err("a tab that sends as typed (verbatim) has no environment".into());
+            }
         }
         if let Some(t) = self.timeout.filter(|t| !(*t > 0.0 && *t <= MAX_TIMEOUT_SECS)) {
             return Err(format!("timeout must be above 0 and at most {MAX_TIMEOUT_SECS} seconds, not {t}"));

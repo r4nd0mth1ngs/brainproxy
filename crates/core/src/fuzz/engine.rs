@@ -51,6 +51,9 @@ pub struct EngineConfig {
     pub max_requests: Option<u64>,
     /// Logged-in session applied to every request; fuzzed cookies are left alone.
     pub auth: Option<Arc<AuthSession>>,
+    /// The environment whose variables the fuzzer's match-and-replace rules use, in place of
+    /// the one in use. The template has its values already; payloads are never looked at.
+    pub environment: Option<String>,
     /// The client to send with, made with `send` (a clone shares its connections and what it
     /// noted, so the caller can read [`Client::h3_notes`] afterwards); one is made when None.
     pub client: Option<Client>,
@@ -138,7 +141,7 @@ pub async fn run(
     let (tx, rx) = mpsc::channel::<Write>();
     let mut writer_store = Store::open(project)?;
     // Match-and-replace rules that list the fuzzer, as they are when the run starts.
-    let rules = EngineRules::load(&writer_store, Engine::Fuzz)?;
+    let rules = EngineRules::load_with(&writer_store, Engine::Fuzz, cfg.environment.as_deref())?;
     let writer = std::thread::spawn(move || -> Result<()> {
         while let Ok(first) = rx.recv() {
             let (mut rows, mut batch) = (RowBatch::default(), Vec::new());
