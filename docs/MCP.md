@@ -180,10 +180,11 @@ Some arguments need a person, so a command run for a tool call (the server sets
   (refused before the file is looked at), `fuzz_resume` of a stopped run whose `process` has a
   script step, and
   `scan_enable` of a script check (`script:NAME`, or an active one, `active-script:NAME`) that
-  is off, and `scan_policy_save` of a policy with script checks (with `from` a person's policy
-  that has some, give `scripts: "none"`). An agent's scan runs the active script checks a
-  person added and has switched on (adding one switches it on), when `scan_active`'s `scripts` or a
-  person's policy names them: they send requests, under the scan's scope, limits and
+  is off. An agent's scan runs the active script checks a person added and has switched on
+  (adding one switches it on: that is the person's consent), when `scan_active`'s `scripts` or a
+  policy names them, one an agent saved with `scan_policy_save` too; one that is off, or not on
+  record as a person's, is skipped. (Opt-in rules are another matter: an agent runs one only
+  from a policy a person saved, below.) They send requests, under the scan's scope, limits and
   `include_methods`. Without `host_header_test` none of those names a host the scope doesn't
   list in a forwarding header (`X-Forwarded-Host`, `Forwarded` and the others rule 100010
   tries); such a request isn't sent, and the script is `incomplete`. `scan script add`, `scan script

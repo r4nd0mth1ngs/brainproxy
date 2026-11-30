@@ -14,8 +14,8 @@
 //!
 //! A script runs only in a scan that names it (`--scripts`, or a policy a person saved) and
 //! only while it is switched on and its file is the one that was added. An agent's scan runs
-//! one as a person's does; adding, changing, testing and switching one on are a person's, and
-//! so is putting one in a policy. In an agent's scan a forwarding header names no host the
+//! one a person added as a person's scan does (switching it on is the consent); adding,
+//! changing, testing and switching one on are a person's. In an agent's scan a forwarding header names no host the
 //! scope doesn't list without `--host-header-test`, as rule 100010 doesn't run ([`forwards_to`]).
 //!
 //! What a scan covered is kept for each script: only one that finished every unit with nothing

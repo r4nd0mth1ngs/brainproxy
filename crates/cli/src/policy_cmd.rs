@@ -76,8 +76,8 @@ pub struct PolicyFlags {
     #[arg(long, value_delimiter = ',', value_name = "ID=THRESHOLD")]
     rule_threshold: Vec<String>,
     /// The active script checks the policy runs (comma-separated names, or `none`), in place of
-    /// those it had; they send requests, and run only while switched on. Through MCP a policy
-    /// with script checks isn't saved; one a person saved runs them in an agent's scan too.
+    /// those it had; they send requests, and run only while switched on, and in an agent's scan
+    /// only those a person added.
     #[arg(long, value_delimiter = ',', value_name = "NAMES")]
     scripts: Vec<String>,
     /// Drop these rules' own settings, so they take the policy's (applied before the flags above).
@@ -312,9 +312,9 @@ pub fn policy(project: &Path, cmd: PolicyCmd, out: &Out) -> Result<(), Error> {
                     return Err(Error::InvalidInput(crate::active_cmd::opt_in_refused(id)));
                 }
             }
-            // A person would run what an agent put there, so it can't be put there.
+            // An agent may name script checks here: a scan runs only those a person added and has
+            // switched on, which an agent may run by name anyway, so a policy adds no consent.
             if !p.scripts.is_empty() {
-                crate::mcp::check_script("a policy with script checks (--scripts none leaves them out)")?;
                 // Those it had stay though one was removed since: a scan says it is skipped. The
                 // app saves the whole policy as JSON, whatever was changed in it.
                 if flags.sets_scripts() {

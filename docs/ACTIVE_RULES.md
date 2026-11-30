@@ -153,7 +153,8 @@ Besides these rules, a scan can run checks a person wrote in JavaScript (`scan s
 --active`, `scan active --scripts`): a script describes requests and judges the answers, and
 the scanner builds, checks and sends every request as it does a rule's, through the same scope
 guard. They run only in a scan or policy that names them. A person adds them and switches
-them on; an agent's scan may then run them too. See
+them on, and that is the consent: an agent's scan may then run them too, named by the agent or
+by a policy (its own as well). Opt-in rules below need more: a policy a person saved. See
 [MANUAL.md](MANUAL.md#scripts).
 
 ## Opt-in rules

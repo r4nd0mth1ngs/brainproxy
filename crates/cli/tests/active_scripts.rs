@@ -818,12 +818,24 @@ fn an_agent_runs_what_a_person_switched_on_and_sets_up_nothing() {
     refused(&["scan", "script", "test", &file, "--history", "1", "--active", "page", "--send"]);
     refused(&["scan", "script", "remove", "reflected"]);
     refused(&["scan", "enable", "active-script:off"]);
-    // Nor can it leave one for a person to run unawares.
-    refused(&["scan", "policy", "save", "trap", "--scripts", "reflected"]);
-    refused(&["scan", "policy", "save", "trap", "--from", "person"]);
-    refused(&["scan", "policy", "save", "trap", "--json", r#"{"scripts": ["reflected"]}"#]);
-    let (code, v) = env.run_as(&[AGENT], &["scan", "policy", "save", "plain", "--from", "person", "--scripts", "none"]);
-    assert_eq!((code, &v["data"]["scripts"]), (0, &json!([])), "{v}");
+    // A policy may name scripts, as a scan may: switching one on was the person's consent.
+    let saved = |args: &[&str]| {
+        let (code, v) = env.run_as(&[AGENT], args);
+        assert_eq!(code, 0, "{args:?}: {v}");
+        v["data"]["scripts"].clone()
+    };
+    assert_eq!(
+        saved(&["scan", "policy", "save", "its", "--others", "off", "--scripts", "reflected,off"]),
+        json!(["off", "reflected"])
+    );
+    assert_eq!(saved(&["scan", "policy", "save", "copy", "--from", "person"]), json!(["off", "reflected"]));
+    assert_eq!(
+        saved(&["scan", "policy", "save", "json", "--json", r#"{"scripts": ["reflected"]}"#]),
+        json!(["reflected"])
+    );
+    assert_eq!(saved(&["scan", "policy", "save", "plain", "--from", "person", "--scripts", "none"]), json!([]));
+    let (code, v) = env.run_as(&[AGENT], &["scan", "policy", "save", "nobody", "--scripts", "nobody"]);
+    assert_eq!((code, v["error"]["kind"].as_str()), (4, Some("not_found")), "{v}");
     assert_eq!(lines(&seen, from), [""; 0]);
 
     // It runs one that is on by naming it, with `all`, or under a person's policy; never one
@@ -843,7 +855,7 @@ fn an_agent_runs_what_a_person_switched_on_and_sets_up_nothing() {
     let all = scan(&["--scripts", "all"]);
     ran(&all);
     assert_eq!(all["scripts"].as_array().unwrap().len(), 1, "{all}");
-    for more in [&["--scripts", "reflected,off"][..], &["--policy", "person"]] {
+    for more in [&["--scripts", "reflected,off"][..], &["--policy", "person"], &["--policy", "its"]] {
         let v = scan(more);
         ran(&v);
         let (off, requests, reason) = status(&v, "off");

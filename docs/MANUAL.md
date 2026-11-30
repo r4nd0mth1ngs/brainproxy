@@ -2161,11 +2161,13 @@ How a script is kept and run:
   is switched off or on, or removed.
 - **A person's.** Through MCP no script is named: `rules add --script` (a request rule's too), `rules test --script`, an
   import or `rules enable` of a script rule, `fuzz run --process script:` or `-p script:`, `scan enable` of a
-  script check (an active one too), `scan policy save` of a policy with script checks, and
+  script check (an active one too), and
   `scan script add`, `test` and `remove` are refused or not offered. An agent's scan does run
   the active script checks a person added and has switched on, which adding one does, when it
-  names them (`scan active --scripts`, `all` too) or a person's policy does: switch off one it
-  shouldn't run. The agent's own `--include-methods` then applies to their requests, as to a
+  names them (`scan active --scripts`, `all` too) or a policy does, the agent's own too: switching
+  one on is what lets an agent run it, so switch off one it shouldn't run. (Opt-in rules differ:
+  an agent runs one only from a policy a person saved; see *Opt-in rules* under [Scans](#scans).)
+  The agent's own `--include-methods` then applies to their requests, as to a
   template's, and without `--host-header-test` none of them names a host the scope doesn't list in
   `X-Forwarded-Host`, `X-Host`, `X-Forwarded-Server`, `X-Original-Host`,
   `X-HTTP-Host-Override` or `Forwarded`, as rule 100010 doesn't run. An
@@ -3283,8 +3285,8 @@ brainproxy scan active https://app.acme.test/ --crawl --policy api
   policy runs, in place of those it had (`--scripts none` takes them out); see
   [Scripts](#scripts). A name must be one the project has. A script removed or switched off
   since is skipped by the scans that use the policy, and they say so; it keeps nobody from
-  changing the rest of the policy. Through MCP a policy with script checks isn't saved; one a
-  person saved runs them in an agent's scan too. `scan active --scripts`
+  changing the rest of the policy. Through MCP a policy may name script checks too: an agent's
+  scan runs only those a person added and has switched on, as with `--scripts`. `scan active --scripts`
   wins over the policy's, and the result's `policy.scripts` says what the policy named.
 
 `scan active --policy NAME` runs the rules as the policy says. Flags given as well win:
