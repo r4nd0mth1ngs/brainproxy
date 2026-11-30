@@ -95,7 +95,62 @@ pub struct SecretSource {
     /// The only header it is put in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
+    /// An agent set it outside the limits a person set on what it reads (see [`Limits`]), so
+    /// nobody's process uses it. Worked out when it is loaded, never stored.
+    #[serde(skip)]
+    pub outside: bool,
 }
+
+/// What people's variables say of where the environment variables they read may go. An agent's
+/// own variable that reads one of those keeps within it: it could otherwise send the value
+/// where the person's doesn't go.
+#[derive(Debug, Default)]
+struct Limits {
+    people: Vec<SecretSource>,
+    /// An environment couldn't be read, so what it says isn't known: no agent's secret is used.
+    unknown: bool,
+}
+
+impl Limits {
+    fn add(&mut self, variables: &[Variable]) {
+        for v in variables.iter().filter(|v| crate::provenance::by_a_person(v.origin.as_deref())) {
+            if let Source::Secret(s) = &v.value {
+                self.people.push(s.clone());
+            }
+        }
+    }
+
+    /// Whether `s`, an agent's, stays within them: each of its origins is one a person gave
+    /// the same environment variable, with that person's header if they gave one.
+    fn allow(&self, s: &SecretSource) -> bool {
+        // Names are the same in any case on Windows.
+        let same = |p: &&SecretSource| match (&p.from, &s.from) {
+            (Secret::Env(a), Secret::Env(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+            _ => false,
+        };
+        let header = |h: &Option<String>| h.as_ref().map(|h| h.trim().to_ascii_lowercase());
+        let people: Vec<&SecretSource> = self.people.iter().filter(same).collect();
+        let allowed = |origin: &String| {
+            people
+                .iter()
+                .any(|p| p.origins.contains(origin) && (p.header.is_none() || header(&p.header) == header(&s.header)))
+        };
+        !self.unknown && (people.is_empty() || s.origins.iter().all(allowed))
+    }
+
+    /// Marks the agents' secrets in `variables` that don't keep within them.
+    fn mark(&self, variables: &mut [Variable]) {
+        for v in variables.iter_mut().filter(|v| !crate::provenance::by_a_person(v.origin.as_deref())) {
+            if let Source::Secret(s) = &mut v.value {
+                s.outside = !self.allow(s);
+            }
+        }
+    }
+}
+
+/// Why an agent's secret that isn't within a person's limits isn't used or saved.
+const OUTSIDE: &str = "a person limited the environment variable it reads to other origins or another header \
+                       (or an environment can't be read): keep within the limits of their variable, or use it";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Environment {
@@ -205,12 +260,15 @@ impl SecretSource {
 
     /// Whether a command an agent runs may use it (see [`SECRET_ENV_PREFIX`]).
     fn for_agents(&self) -> bool {
-        matches!(&self.from, Secret::Env(var) if var.starts_with(SECRET_ENV_PREFIX))
+        !self.outside && matches!(&self.from, Secret::Env(var) if var.starts_with(SECRET_ENV_PREFIX))
     }
 
     /// Its value for this process, or why it has none. `agent`: for something an agent made,
     /// in whoever's process it runs.
     fn read(&self, agent: bool) -> std::result::Result<String, String> {
+        if self.outside {
+            return Err(OUTSIDE.into());
+        }
         if (agent || crate::provenance::origin() == "mcp") && !self.for_agents() {
             return Err(format!("an agent can use only secrets read from {SECRET_ENV_PREFIX}* environment variables"));
         }
@@ -716,15 +774,16 @@ pub(crate) fn no_place(line: &[u8], first: bool, at: usize) -> Option<&'static s
 
 impl Store {
     pub fn environments(&self) -> Result<Vec<Environment>> {
-        let mut stmt = self.conn.prepare("SELECT name, variables, origin, updated FROM environments ORDER BY name")?;
-        let rows = stmt.query_map([], read_row)?;
-        rows.map(|row| from_row(row?)).collect()
+        load(&self.conn)?.into_iter().collect()
     }
 
     pub fn environment(&self, name: &str) -> Result<Environment> {
         let sql = "SELECT name, variables, origin, updated FROM environments WHERE name = ?1";
         let row = self.conn.query_row(sql, [name], read_row).optional()?;
-        from_row(row.ok_or_else(|| Error::NotFound(format!("environment {name:?}; see `environment list`")))?)
+        let mut e =
+            from_row(row.ok_or_else(|| Error::NotFound(format!("environment {name:?}; see `environment list`")))?)?;
+        limits(&self.conn)?.mark(&mut e.variables);
+        Ok(e)
     }
 
     /// The name of the environment match-and-replace rules use, if one is in use.
@@ -826,7 +885,7 @@ impl Store {
         make: impl FnOnce(Option<&Source>) -> Result<Source>,
     ) -> Result<()> {
         check_variable_name(name)?;
-        self.environment_edit(environment, |_, variables| {
+        self.environment_edit(environment, |tx, variables| {
             let origin = Some(crate::provenance::origin().to_string());
             let at = variables.iter().position(|v| v.name == name);
             let value = match make(at.map(|i| &variables[i].value))? {
@@ -842,7 +901,13 @@ impl Store {
                     )))
                 }
                 Source::Value(v) => Source::Value(v),
-                Source::Secret(s) => Source::Secret(s.checked(name)?),
+                Source::Secret(s) => {
+                    let s = s.checked(name)?;
+                    if crate::provenance::origin() == "mcp" && !limits(tx)?.allow(&s) {
+                        return Err(Error::InvalidInput(format!("secret variable {name}: {OUTSIDE}")));
+                    }
+                    Source::Secret(s)
+                }
             };
             match at {
                 Some(i) => (variables[i].value, variables[i].origin) = (value, origin),
@@ -971,12 +1036,11 @@ impl Store {
     /// ones it had: so a request sent again from history has its placeholders filled.
     pub(crate) fn environments_fill_vault(&self, vault: &Vault) -> Result<()> {
         let mut secrets = Vec::new();
-        let mut stmt = self.conn.prepare("SELECT name, variables, origin, updated FROM environments ORDER BY name")?;
-        let rows = stmt.query_map([], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        for row in rows {
+        for e in load(&self.conn)? {
             // One that can't be read has no secrets to fill in: it mustn't stop every command
-            // that sends, whether or not it uses an environment.
-            let e = match from_row(row) {
+            // that sends, whether or not it uses an environment. (Agents' secrets aren't used
+            // meanwhile: see [`Limits`].)
+            let e = match e {
                 Ok(e) => e,
                 Err(e) => {
                     eprintln!("brainproxy: {e}; its secrets aren't used");
@@ -1011,6 +1075,25 @@ fn from_row((name, variables, origin, updated): Row) -> Result<Environment> {
     let variables = serde_json::from_str(&variables)
         .map_err(|_| Error::InvalidInput(format!("environment {name:?}: its stored variables can't be read")))?;
     Ok(Environment { name, variables, origin, updated })
+}
+
+/// Every environment, or why it can't be read, with the agents' secrets that aren't within a
+/// person's limits marked.
+fn load(conn: &rusqlite::Connection) -> Result<Vec<Result<Environment>>> {
+    let mut stmt = conn.prepare("SELECT name, variables, origin, updated FROM environments ORDER BY name")?;
+    let rows = stmt.query_map([], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut all: Vec<Result<Environment>> = rows.into_iter().map(from_row).collect();
+    let mut limits = Limits { unknown: all.iter().any(Result::is_err), ..Default::default() };
+    all.iter().flatten().for_each(|e| limits.add(&e.variables));
+    all.iter_mut().flatten().for_each(|e| limits.mark(&mut e.variables));
+    Ok(all)
+}
+
+fn limits(conn: &rusqlite::Connection) -> Result<Limits> {
+    let all = load(conn)?;
+    let mut limits = Limits { unknown: all.iter().any(Result::is_err), ..Default::default() };
+    all.iter().flatten().for_each(|e| limits.add(&e.variables));
+    Ok(limits)
 }
 
 fn in_use(conn: &rusqlite::Connection) -> Result<Option<String>> {
@@ -1224,6 +1307,55 @@ mod tests {
         ] {
             assert!(no_place(line.as_bytes(), first, at(line)).is_some(), "{line}");
         }
+    }
+
+    #[test]
+    fn an_agents_secret_keeps_within_what_a_person_said_of_its_variable() {
+        let secret = |var: &str, origins: &[&str], header: Option<&str>| SecretSource {
+            from: Secret::Env(var.into()),
+            origins: origins.iter().map(|o| o.to_string()).collect(),
+            header: header.map(str::to_string),
+            outside: false,
+        };
+        let variable = |s: SecretSource, origin: &str| Variable {
+            name: "v".into(),
+            value: Source::Secret(s),
+            origin: Some(origin.into()),
+        };
+        let (a, b) = ("https://a.test", "https://b.test");
+        let mut limits = Limits::default();
+        assert!(limits.allow(&secret("X", &[a, b], None)), "nobody limited it");
+        limits.add(&[
+            variable(secret("X", &[a], Some("Authorization")), "gui"),
+            variable(secret("X", &[b], None), "cli"),
+            // An agent's own sets no limits, nor does a person's of another variable.
+            variable(secret("X", &["https://c.test"], None), "mcp"),
+            variable(secret("Y", &["https://c.test"], None), "cli"),
+        ]);
+        assert!(limits.allow(&secret("X", &[a], Some(" authorization"))));
+        assert!(limits.allow(&secret("X", &[b], None)) && limits.allow(&secret("X", &[b], Some("X-Any"))));
+        assert!(limits.allow(&secret("X", &[a, b], Some("Authorization"))));
+        assert!(limits.allow(&secret("Z", &[a], None)));
+        for (var, origins, header) in [
+            ("X", &[a][..], None),
+            ("X", &[a], Some("X-Echo")),
+            ("X", &[a, b], None),
+            ("X", &["https://c.test"], Some("Authorization")),
+            // The same one on Windows.
+            ("x", &["https://c.test"], None),
+            ("X ", &["https://c.test"], None),
+        ] {
+            assert!(!limits.allow(&secret(var, origins, header)), "{var:?} {origins:?} {header:?}");
+        }
+        // Marked wherever it is, and a person's never is.
+        let mut vars = [variable(secret("X", &[a], None), "mcp"), variable(secret("X", &[a], None), "cli")];
+        limits.mark(&mut vars);
+        let outside = |v: &Variable| matches!(&v.value, Source::Secret(s) if s.outside);
+        assert!(outside(&vars[0]) && !outside(&vars[1]));
+        assert!(matches!(&vars[0].value, Source::Secret(s) if s.read(false) == Err(OUTSIDE.into())));
+        assert!(!serde_json::to_string(&vars[0]).unwrap().contains("outside"));
+        // With what a person may have said not known, none is used.
+        assert!(!Limits { unknown: true, ..Default::default() }.allow(&secret("Z", &[a], None)));
     }
 
     #[test]

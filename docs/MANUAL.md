@@ -1767,6 +1767,14 @@ as a profile's password can be. Anyone with the file can read it. A value is nev
   up, like other known secrets), but only values that can be read when they are made. They can't mask an old value, a
   removed variable's, or one from an environment variable that isn't set then: make them where it is
   set, or give the value with `--mask`. `--header` makes being sent back less likely.
+- **An agent stays within your limits.** When a secret variable you set reads an environment variable, a
+  variable an agent sets that reads the same one (its name in any case) can use only origins you gave, with your
+  `--header` where you gave one. That is checked when the agent sets it and each time it would be used, so limits you
+  add later count too. One outside them can't be used by anyone (`problem` says so). If an environment can't be
+  read, no secret set by an agent is used. With no such variable of yours there are no limits to
+  keep to, so set one for each `BRAINPROXY_SECRET_*` variable you want to limit. This covers
+  environments only: an agent can still name any `BRAINPROXY_SECRET_*` variable in an auth profile
+  (`auth_add`), whose headers go to any host in scope.
 - To change where a secret may go and keep its value, give only `--origin` and `--header` (one
   not given again is removed).
 

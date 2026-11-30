@@ -229,8 +229,11 @@ Some arguments need a person, so a command run for a tool call (the server sets
   placeholder. If one puts a placeholder together from what it matches, or moves one, the request stays as it
   was. Nor can an agent's fuzz payloads make one, even in a run a person resumes, or its ordinary variables
   hold a `«`. The secrets an agent may use still go only to their origins (and
-  header), put there by whoever set the variable. A person sets `header` too so an agent can't put one somewhere the
-  target shows back; an agent that sets its own secret chooses both, within the scope. Agents can make at most 20 environments in a project, and can add to them only while a project's hold
+  header). When a person's variable reads a `BRAINPROXY_SECRET_*` variable, an agent's own variable that
+  reads the same one stays within that person's origins and header. Otherwise it can't be set (or, if the
+  person's came later, used), in anyone's process. With no such variable, the agent chooses both, within the scope, and a target that
+  shows the value back shows it to the agent. These limits cover environments only: `auth_add` can still put any
+  `BRAINPROXY_SECRET_*` variable in a header that goes to any host in scope. Agents can make at most 20 environments in a project, and can add to them only while a project's hold
   less than 2 MiB in all.
 - `send` and `fuzz_run` check the request with its variables in it, so a Host, line break or host out of
   scope that a variable brings in is refused as a typed one is. `send`, `fuzz_run` and

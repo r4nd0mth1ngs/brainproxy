@@ -44,7 +44,8 @@ pub enum EnvironmentCmd {
         name, or the Host, Content-Length or Transfer-Encoding header. It goes in as it is, so store it encoded \
         for where it is used. For a secret that is there already, --origin and --header alone change where it may \
         go and keep its value (a --header not given again is removed).\n\
-        Through MCP a secret comes only from a BRAINPROXY_SECRET_* variable, isn't stored, and only an environment \
+        Through MCP a secret comes only from a BRAINPROXY_SECRET_* variable, isn't stored, and keeps within the \
+        origins and header a person gave any variable that reads the same one. Only an environment \
         an agent made and no person has changed can be changed.")]
     Set {
         environment: String,
@@ -157,9 +158,12 @@ pub fn environment(project: &Path, cmd: EnvironmentCmd, out: &Out) -> Result<(),
             };
             store.environment_set(&environment, &variable, |was| match (value, from, was) {
                 (Some(value), _, _) => Ok(Source::Value(value)),
-                (None, Some(from), _) => Ok(Source::Secret(SecretSource { from, origins: origin, header })),
+                (None, Some(from), _) => {
+                    Ok(Source::Secret(SecretSource { from, origins: origin, header, outside: false }))
+                }
                 (None, None, Some(Source::Secret(was))) => {
-                    Ok(Source::Secret(SecretSource { from: was.from.clone(), origins: origin, header }))
+                    let from = was.from.clone();
+                    Ok(Source::Secret(SecretSource { from, origins: origin, header, outside: false }))
                 }
                 (None, None, _) => Err(Error::InvalidInput(format!(
                     "{variable} isn't a secret variable of environment {environment}, so there is no secret for \

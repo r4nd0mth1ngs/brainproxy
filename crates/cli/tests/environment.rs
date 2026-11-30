@@ -1338,6 +1338,79 @@ fn an_agent_cant_have_a_persons_process_use_a_secret_it_cant() {
 }
 
 #[test]
+fn an_agent_stays_within_the_limits_a_person_set() {
+    let (server, other) = (Server::start(), Server::start());
+    let env = Env::new("limits");
+    let (origin, elsewhere) = (server.origin(), other.origin());
+    let agent = [AGENT, FROM];
+    env.ok_as(&agent, &["environment", "create", "mine"], None);
+    let set = ["environment", "set", "mine", "t", "--secret-env", FROM.0, "--origin"];
+    let send = |who: &[(&str, &str)], url: &str| {
+        let args = ["send", "--environment", "mine", "--url", url, "-H", "X-Echo: {{t}}"];
+        env.run_as(who, "json", &args, None)
+    };
+    // Nobody has said where it goes, so it goes where the agent says.
+    env.ok_as(&agent, &[&set[..], &[&elsewhere]].concat(), None);
+    assert_eq!(send(&agent, &elsewhere).code, 0);
+    assert!(other.one().contains(&format!("\r\nX-Echo: {SECRET}\r\n")));
+
+    // Once a person has, what the agent set before no longer goes, in anyone's process: named
+    // in a request, by its placeholder, or in a rule.
+    env.ok(&["environment", "create", "theirs"]);
+    let person = ["environment", "set", "theirs", "token", "--secret-env", FROM.0, "--origin", &origin];
+    env.ok(&[&person[..], &["--header", "Authorization"]].concat());
+    let raw = "GET / HTTP/1.1\nHost: 127.0.0.1\nX-Echo: «auth::env:mine:t»\n\n";
+    for who in [&agent[..], &[FROM]] {
+        let o = send(who, &elsewhere);
+        assert!(o.code != 0 && o.all.contains("a person limited the environment variable"), "{}", o.all);
+        let e = env.refused(who, &["send", "--target", &elsewhere], Some(raw.as_bytes()));
+        assert!(e.contains("no value for this secret variable"), "{e}");
+    }
+    let shown = env.ok(&["environment", "show", "mine"])["environment"]["variables"][0].clone();
+    assert!(shown["problem"].as_str().unwrap().contains("a person limited"), "{shown}");
+    env.ok(&["environment", "use", "mine"]);
+    env.ok(&[
+        "rules",
+        "add",
+        "--applies-to",
+        "send",
+        "--location",
+        "request-header",
+        "--name",
+        "X-R",
+        "--replace",
+        "{{t}}",
+    ]);
+    env.ok(&["send", "--url", &elsewhere]);
+    assert!(!other.one().contains("X-R"));
+    env.ok(&["environment", "use", "--none"]);
+
+    // Nor can it be set outside them again, under that name in any case.
+    for more in [
+        &[elsewhere.as_str()][..],
+        &[&origin],
+        &[&origin, "--header", "X-Echo"],
+        &[&origin, "--origin", &elsewhere, "--header", "Authorization"],
+    ] {
+        let e = env.refused(&agent, &[&set[..], more].concat(), None);
+        assert!(e.contains("keep within the limits"), "{more:?}: {e}");
+    }
+    let e = env.refused(&agent, &["environment", "set", "mine", "t", "--origin", &origin], None);
+    assert!(e.contains("keep within the limits"), "{e}");
+    let lower = ["environment", "set", "mine", "u", "--secret-env", "BRAINPROXY_SECRET_token", "--origin", &elsewhere];
+    assert!(env.refused(&agent, &lower, None).contains("keep within the limits"));
+    assert!(server.take().is_empty() && other.take().is_empty());
+
+    // Within them, it can be, and the person's own is as they set it.
+    env.ok_as(&agent, &[&set[..], &[&origin, "--header", "authorization"]].concat(), None);
+    for name in ["mine", "theirs"] {
+        let header = if name == "mine" { "Authorization: {{t}}" } else { "Authorization: {{token}}" };
+        env.ok_as(&agent, &["send", "--environment", name, "--url", &origin, "-H", header], None);
+        assert!(server.one().contains(&format!("\r\nAuthorization: {SECRET}\r\n")));
+    }
+}
+
+#[test]
 fn a_rule_with_a_secret_where_none_can_go_is_left_out() {
     let server = Server::start();
     let env = Env::new("norule");
