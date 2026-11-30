@@ -61,6 +61,7 @@ pub struct PolicyFlags {
     #[arg(long, value_enum)]
     inject_names: Option<NamesArg>,
     /// Turn these rule ids on (comma-separated); the only way a policy runs an opt-in rule.
+    /// Through MCP a policy can't turn on an opt-in rule its --from didn't: a person does that.
     #[arg(long, value_delimiter = ',', value_name = "IDS")]
     enable: Vec<u32>,
     /// Turn these rule ids off (comma-separated).
@@ -281,7 +282,14 @@ pub fn policy(project: &Path, cmd: PolicyCmd, out: &Out) -> Result<(), Error> {
                 (None, Some(j)) => read_json(j)?,
                 (None, None) => Policy::default(),
             };
+            let from_opt_ins = if flags.from.is_some() { base.opt_ins() } else { Vec::new() };
             let p = flags.apply(base)?;
+            // Only a person turns an opt-in rule on; an agent may copy a policy that does.
+            if crate::mcp::in_tool_call() {
+                if let Some(id) = p.opt_ins().into_iter().find(|id| !from_opt_ins.contains(id)) {
+                    return Err(Error::InvalidInput(crate::active_cmd::opt_in_refused(id)));
+                }
+            }
             // A saved policy may be a person's: an agent adds new ones only.
             let replace = !crate::mcp::in_tool_call();
             let name = store.scan_policy_save(&name, &p, replace).map_err(|e| match e {

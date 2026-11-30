@@ -118,7 +118,8 @@ pub struct ActiveArgs {
     threshold: Option<crate::policy_cmd::ThresholdArg>,
     /// Only these rule ids (comma-separated); with --policy, these and not the policy's. Naming
     /// an opt-in rule (`scan rules --active`, `opt_in`) here is what turns it on: without --rules
-    /// or a policy that enables it, it doesn't run.
+    /// or a policy that enables it, it doesn't run. Through MCP an opt-in rule is refused here
+    /// unless --policy names a policy that turns it on.
     #[arg(long, value_delimiter = ',')]
     rules: Vec<u32>,
     /// Skip these rule ids (comma-separated); with --policy, as well as those it turns off.
@@ -435,6 +436,15 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
     }
     // Read now, so a missing one fails before anything runs (a background job reads it again).
     let policy = args.policy(project)?;
+    // An opt-in rule can harm an account or leave files behind, so an agent doesn't turn one on
+    // itself: through MCP it runs only from a policy that turns it on, which a person saved
+    // (`scan policy save` refuses an agent's policy that turns on one its --from didn't).
+    if crate::mcp::in_tool_call() {
+        let allowed = policy.as_ref().map(|(_, p)| p.opt_ins()).unwrap_or_default();
+        if let Some(id) = args.rules.iter().find(|&&id| policy::is_opt_in(id) && !allowed.contains(&id)) {
+            return Err(Error::InvalidInput(opt_in_refused(*id)));
+        }
+    }
     for u in &args.urls {
         crate::require_in_scope(&guard, &Target::from_url(u)?)?;
     }
@@ -1127,6 +1137,15 @@ fn select_targets(
     }
     kept.truncate(args.max_targets);
     Ok((kept, skipped, skipped_methods))
+}
+
+/// Why an agent's request to turn on opt-in rule `id` is refused, and what a person does instead.
+pub(crate) fn opt_in_refused(id: u32) -> String {
+    format!(
+        "rule {id} is opt-in: through MCP it runs only from a scan policy a person saved that turns it on (in \
+         the app's Scans › Policies, or `scan policy save NAME --enable {id}` in a terminal), then `scan active \
+         --policy NAME`"
+    )
 }
 
 #[cfg(test)]

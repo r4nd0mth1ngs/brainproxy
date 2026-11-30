@@ -155,8 +155,10 @@ the `--auth` user, which can lock the account, and **40013 Session Fixation** lo
 user outside the scan's session, which can end it. `scan rules --active` marks them `"opt_in": true`.
 A scan that names no rules leaves them out, and so does a policy that doesn't turn them on by
 name (`scan policy save NAME --enable 40041`, or `"enabled": true` for the rule in its JSON):
-"on unless turned off" doesn't cover them. Naming one with `--rules 40041` turns it on, by a
-person or an agent alike; there is no other switch. An opt-in rule left out isn't listed in
+"on unless turned off" doesn't cover them. Naming one with `--rules 40041` turns it on. An
+agent can't turn one on itself: through MCP, naming one in `--rules` and saving a policy that
+turns one on are refused, so an agent runs one only from a policy a person saved (or a copy of
+it, `--from`). An opt-in rule left out isn't listed in
 the summary's `skipped`, which lists only rules that were asked for and couldn't run.
 
 ## Rules that log in

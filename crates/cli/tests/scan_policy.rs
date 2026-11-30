@@ -321,3 +321,45 @@ fn a_policy_turns_an_opt_in_rule_on() {
     let shown = ok(&p, &["scan", "policy", "show", "all-and-upload"]);
     assert_eq!(row(&shown, 40041)["enabled"], true);
 }
+
+/// Through MCP an agent doesn't turn an opt-in rule on itself: naming it in --rules, or saving a
+/// policy that turns it on, is refused. A policy a person saved that turns it on runs it, alone
+/// or copied with --from, and with --rules naming it beside that policy.
+#[test]
+fn an_agent_runs_an_opt_in_rule_only_from_a_persons_policy() {
+    let port = serve();
+    let p = project("opt-in-agent");
+    let url = format!("http://127.0.0.1:{port}/");
+    let agent = |args: &[&str]| run_with(&p, args, None, true);
+
+    for id in ["40013", "40023", "40041"] {
+        let (code, v) = agent(&["scan", "active", &url, "--rules", &format!("40012,{id}"), "--no-oob"]);
+        assert_ne!(code, 0, "{v}");
+        assert_eq!(v["error"]["kind"], "invalid_input", "{v}");
+        assert!(v["error"]["message"].as_str().unwrap().contains(&format!("rule {id} is opt-in")), "{v}");
+    }
+    let (code, v) = agent(&["scan", "policy", "save", "mine", "--enable", "40041"]);
+    assert_ne!(code, 0, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("rule 40041 is opt-in"), "{v}");
+    let json = r#"{"rules": {"40023": {"enabled": true}}}"#;
+    let (code, v) = run_with(&p, &["scan", "policy", "save", "mine", "--json", "-"], Some(json), true);
+    assert_ne!(code, 0, "{v}");
+    // Rules that aren't opt-in are the agent's to pick.
+    let (code, v) = agent(&["scan", "policy", "save", "plain", "--others", "off", "--enable", "40012"]);
+    assert_eq!(code, 0, "{v}");
+
+    // A person's policy that turns one on: the agent runs it, copies it, and names the rule with it.
+    ok(&p, &["scan", "policy", "save", "upload", "--others", "off", "--enable", "40041"]);
+    let (code, v) = agent(&["scan", "active", &url, "--policy", "upload", "--no-oob"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["policy"]["rules"], json!([40041]), "{v}");
+    let (code, v) = agent(&["scan", "policy", "save", "upload-copy", "--from", "upload", "--strength", "low"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, v) = agent(&["scan", "active", &url, "--policy", "upload", "--rules", "40041", "--no-oob"]);
+    assert_eq!(code, 0, "{v}");
+    // The copy can't add another opt-in rule, and the policy doesn't cover one it leaves off.
+    let (code, v) = agent(&["scan", "policy", "save", "more", "--from", "upload", "--enable", "40023"]);
+    assert_ne!(code, 0, "{v}");
+    let (code, v) = agent(&["scan", "active", &url, "--policy", "upload", "--rules", "40023", "--no-oob"]);
+    assert_ne!(code, 0, "{v}");
+}

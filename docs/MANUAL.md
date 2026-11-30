@@ -1001,8 +1001,10 @@ the server; 40023 username enumeration sends failed logins, which can lock the a
 session fixation logs in outside the scan's session, which can end it). A
 scan that names no rules leaves them out, and so does a policy that doesn't turn them on by
 name. Turn one on by naming it, `scan active --rules 40041` (or `--rules 40041,40012` with
-others), or in a policy, `scan policy save NAME --enable 40041`; an agent turns one on the same
-way. An opt-in rule left out isn't listed in `skipped`, which is for rules asked for that
+others), or in a policy, `scan policy save NAME --enable 40041`. An agent doesn't turn one on
+itself: under an MCP tool call, `--rules` naming one and `scan policy save` with a policy that
+turns one on (other than one its `--from` already turned on) fail with `invalid_input`, so an
+agent runs one only with `--policy` naming a policy a person saved that turns it on. An opt-in rule left out isn't listed in `skipped`, which is for rules asked for that
 couldn't run, and `findings compare --scan` doesn't count a scan that left one out as
 covering it. In the app, *Scans › Policies* asks before ticking one and *New scan* says which
 it leaves out; see [ACTIVE_RULES.md](ACTIVE_RULES.md#opt-in-rules).
