@@ -4,7 +4,7 @@
 
 # On Alpine the Rust target is musl, so this is the same kind of static binary as the release
 # downloads, for whichever architecture builds it.
-FROM rust:1.100.0-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
+FROM rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock zap-sync.json ./
 COPY crates ./crates
