@@ -444,7 +444,6 @@ name = "brainproxy-core"
 version = "0.11.0"
 dependencies = [
  "aho-corasick",
- "anyhow",
  "base64",
  "boa_engine",
  "brotli-decompressor",

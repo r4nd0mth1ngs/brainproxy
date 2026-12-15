@@ -9,7 +9,6 @@ description = "brainproxy engine: HTTP model, raw client, capture store, codecs"
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

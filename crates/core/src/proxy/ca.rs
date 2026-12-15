@@ -41,7 +41,7 @@ pub struct CaInfo {
 impl CertAuthority {
     /// Loads the CA from `dir`, creating it if missing.
     pub fn load_or_create(dir: &Path) -> Result<(Self, CaInfo)> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install();
         let cert_path = dir.join(CA_CERT);
         let key_path = dir.join(CA_KEY);
         // Held while the pair is created and read, so a process starting at the same time
@@ -143,7 +143,7 @@ impl CertAuthority {
 
         let chain = vec![leaf.der().clone(), self.ca_der.clone()];
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.leaf_key.serialize_der()));
-        let mut cfg = ServerConfig::builder()
+        let mut cfg = crate::tls::server_builder()
             .with_no_client_auth()
             .with_single_cert(chain, key)
             .map_err(|e| Error::Tls(e.to_string()))?;
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn creates_reloads_and_mints() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install();
         let dir = std::env::temp_dir().join(format!("bp-ca-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (ca, info) = CertAuthority::load_or_create(&dir).unwrap();

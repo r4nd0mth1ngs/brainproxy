@@ -452,9 +452,9 @@ impl std::fmt::Debug for Client {
 pub(crate) fn tls_config(verify: bool, alpn: &[u8], identity: Option<&ClientIdentity>) -> Result<ClientConfig> {
     let builder = if verify {
         let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        ClientConfig::builder().with_root_certificates(roots)
+        crate::tls::client_builder().with_root_certificates(roots)
     } else {
-        ClientConfig::builder().dangerous().with_custom_certificate_verifier(Arc::new(NoVerify))
+        crate::tls::client_builder().dangerous().with_custom_certificate_verifier(Arc::new(NoVerify))
     };
     let mut config = match identity {
         None => builder.with_no_client_auth(),
@@ -468,7 +468,7 @@ pub(crate) fn tls_config(verify: bool, alpn: &[u8], identity: Option<&ClientIden
 
 impl Client {
     pub fn new(opts: SendOptions) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install();
         let config = tls_config(opts.verify_tls, b"http/1.1", None).expect("TLS configuration without a certificate");
         let h2_config = tls_config(opts.verify_tls, b"h2", None).expect("TLS configuration without a certificate");
         Self {
@@ -1618,7 +1618,7 @@ impl ServerCertVerifier for NoVerify {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+        crate::tls::provider().signature_verification_algorithms.supported_schemes()
     }
 }
 

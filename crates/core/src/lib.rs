@@ -41,6 +41,7 @@ pub mod sign;
 pub mod sign_script;
 pub mod sse;
 pub mod store;
+pub mod tls;
 pub mod totp;
 pub mod update;
 pub mod wordlists;
