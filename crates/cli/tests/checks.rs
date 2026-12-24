@@ -403,6 +403,46 @@ fn feed_checks_update_scan_and_switch_off() {
     assert_eq!(found(serve_json(true)), 1);
     assert_eq!(found(serve_json(false)), 0);
 
+    // A plain scan includes the quick checks; a narrowed one doesn't unless asked, and they can
+    // run alone.
+    let quick = |extra: &[&str]| {
+        let url = format!("http://127.0.0.1:{}/", serve_json(false));
+        let mut args = vec!["scan", "active", &url];
+        args.extend(extra);
+        let (code, v) = run(&args, &project, &home);
+        assert_eq!(code, 0, "{v}");
+        v["data"]["checks"]["quick_checks"].as_u64()
+    };
+    // Every rule but one small one left out, so little more than the checks runs.
+    let (_, v) = run(&["scan", "rules", "--active"], &project, &home);
+    let rules: Vec<String> = v["data"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].to_string())
+        .filter(|id| id != "100002")
+        .collect();
+    let none = format!("--exclude-rules={}", rules.join(","));
+    let all = quick(&["--no-rules", "--quick-checks"]);
+    assert!(all >= Some(1));
+    assert_eq!(quick(&[&none]), all);
+    assert_eq!(quick(&[&none, "--no-quick-checks"]), None);
+    assert_eq!(quick(&["--rules", "100002"]), None);
+    let (code, v) = run(&["scan", "policy", "save", "one", "--others", "off", "--enable", "100002"], &project, &home);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(quick(&["--policy", "one"]), None);
+    assert_eq!(quick(&["--policy", "one", "--quick-checks"]), all);
+    assert_eq!(quick(&["--no-rules", "--quick-checks", "--check-ids", "bp-brotli-request-body-decoded"]), Some(1));
+    let (code, v) = run(
+        &["scan", "active", "http://127.0.0.1:9/", "--no-rules", "--quick-checks", "--check-ids", "no-such"],
+        &project,
+        &home,
+    );
+    assert_eq!((code, v["error"]["kind"].as_str()), (2, Some("invalid_input")), "{v}");
+    let (code, v) =
+        run(&["scan", "active", "http://127.0.0.1:9/", "--no-rules", "--quick-checks"], &project, &dir.join("empty"));
+    assert_eq!((code, v["error"]["kind"].as_str()), (4, Some("not_found")), "{v}");
+
     // Passive feed checks are listed with the passive rules and can be switched off.
     let (code, v) = run(&["scan", "disable", "bp-brotli-request-body-accepted"], &project, &home);
     assert_eq!(code, 0, "{v}");
@@ -466,5 +506,137 @@ fn a_check_file_from_a_tool_call_sends_only_what_is_opted_in_and_on_record() {
     let v = scan(&["--include-methods", "DELETE"]);
     assert_eq!(v["data"]["check_skipped_methods"], 0, "{v}");
     assert_eq!(rows(), serde_json::json!([["DELETE", "/items/1", "scan", "mcp"]]));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a mock site serves at a path: the path, its content type and its body.
+type Page = (&'static str, &'static str, String);
+
+/// A site that answers `pages` (path, content type, body) and 404 with an empty page elsewhere;
+/// a path ending in `*` stands for every path with that suffix.
+fn serve_pages(pages: Vec<Page>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let pages = std::sync::Arc::new(pages);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (mut s, pages) = (stream.unwrap(), pages.clone());
+            std::thread::spawn(move || {
+                let (mut req, mut buf) = (Vec::new(), [0u8; 4096]);
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf) {
+                        Ok(k) if k > 0 => req.extend_from_slice(&buf[..k]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&req).into_owned();
+                let path = head.split(' ').nth(1).unwrap_or("/");
+                let page = pages.iter().find(|(p, ..)| match p.strip_prefix('*') {
+                    Some(end) => path.ends_with(end),
+                    None => path == *p,
+                });
+                let (status, kind, body) = match page {
+                    Some((_, kind, body)) => ("200 OK", *kind, body.as_str()),
+                    None => ("404 Not Found", "text/html", "not found"),
+                };
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+    port
+}
+
+/// Every version check, on the last release without the fix and the first one with it.
+#[test]
+fn quick_checks_tell_a_vulnerable_site_from_a_fixed_one() {
+    const HTML: &str = "text/html";
+    let feed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../feed/http");
+    let iis = |build: &str| {
+        let page = format!(
+            "<b>Version Information:</b>&nbsp;Microsoft .NET Framework Version:4.0.30319; ASP.NET Version:{build}"
+        );
+        vec![("*.aspx", HTML, page)]
+    };
+    let drupal = |version: &str, form: &str| {
+        let page = format!("Drupal {form}<script src=\"/core/misc/drupalSettingsLoader.js?v={version}\">");
+        vec![("/core/install.php", HTML, page), ("/jsonapi", "application/vnd.api+json", "{}".to_string())]
+    };
+    let wp = |v: &str| {
+        vec![("/feed/", "application/rss+xml", format!("<generator>https://wordpress.org/?v={v}</generator>"))]
+    };
+    let confluence = |v: &str| {
+        vec![("/login.action", HTML, format!("Confluence <meta name=\"ajs-version-number\" content=\"{v}\">"))]
+    };
+    let jira = |v: &str| {
+        let page = format!("<meta name=\"application-name\" content=\"JIRA\" data-name=\"jira\" data-version=\"{v}\">");
+        vec![("/login.jsp", HTML, page)]
+    };
+    let teamcity = |v: &str| vec![("/login.html", HTML, format!("TeamCity <span>Version</span> {v} (build 1)"))];
+    let vite = |kind| vec![("/@vite/client", kind, "new WebSocket(url, \"vite-hmr\")".to_string())];
+    const FORM: &str = "<input name=\"form_id\" value=\"install_select_language_form\"/>";
+    let (exposed, build) = ("nemesiis-exposure", "nemesiis-unpatched-build");
+    let jsonapi = "drupal-jsonapi-disclosure";
+    let cases: Vec<(Vec<Page>, Vec<&str>)> = vec![
+        (iis("4.7.4151.0"), vec![exposed, build]),
+        (iis("4.7.4152.0"), vec![exposed]),
+        (iis("4.8.4812.0"), vec![exposed, build]),
+        (iis("4.8.4813.0"), vec![exposed]),
+        (iis("4.8.9365.0"), vec![exposed, build]),
+        (iis("4.8.9366.0"), vec![exposed]),
+        (iis("2.0.50727.8989"), vec![exposed, build]),
+        // Fixed on some Windows versions only, so it isn't called unpatched.
+        (iis("2.0.50727.9076"), vec![exposed]),
+        (drupal("11.4.15", FORM), vec!["drupal-installer-exposed"]),
+        (drupal("10.6.23", ""), vec![jsonapi]),
+        (drupal("10.6.24", ""), vec![]),
+        (drupal("11.4.14", ""), vec![jsonapi]),
+        (drupal("11.5.0", ""), vec![jsonapi]),
+        (drupal("11.5.1", ""), vec![]),
+        (wp("6.9.10"), vec!["wordpress-core-2026-11"]),
+        (wp("6.9.11"), vec![]),
+        (wp("7.1"), vec!["wordpress-core-2026-11"]),
+        (wp("7.2"), vec![]),
+        (confluence("9.2.25"), vec!["confluence-cve-2026-21589"]),
+        (confluence("9.2.26"), vec![]),
+        (confluence("10.2.18"), vec!["confluence-cve-2026-21589"]),
+        (confluence("10.2.19"), vec![]),
+        (jira("10.3.25"), vec!["jira-cve-2026-21589"]),
+        (jira("10.3.26"), vec![]),
+        (teamcity("2026.1.6"), vec!["teamcity-cve-2026-136858"]),
+        (teamcity("2026.1.7"), vec![]),
+        (teamcity("2026.2.2"), vec!["teamcity-cve-2026-136858"]),
+        (teamcity("2026.2.3"), vec![]),
+        (vite("text/javascript"), vec!["vite-dev-server-exposed"]),
+        // A single-page app that serves its shell for every path.
+        (vite(HTML), vec![]),
+        (vec![("*", HTML, "<html><div id=app></div></html>".to_string())], vec![]),
+    ];
+    let (dir, project, home) = setup("quick-versions");
+    let run_case = |(pages, want): (Vec<Page>, Vec<&str>)| {
+        let label = format!("{pages:?}");
+        let port = serve_pages(pages);
+        let url = format!("http://127.0.0.1:{port}/");
+        let (code, v) =
+            run(&["scan", "active", &url, "--no-rules", "--checks", feed.to_str().unwrap()], &project, &home);
+        assert_eq!((code, v["data"]["failed_requests"].as_u64()), (0, Some(0)), "{label}: {v}");
+        let sql = format!("SELECT DISTINCT alert_ref FROM findings WHERE url LIKE '%:{port}/%' ORDER BY alert_ref");
+        let (_, v) = run(&["query", &sql], &project, &home);
+        let got: Vec<&str> = v["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r[0].as_str().unwrap().trim_start_matches("check:bp-"))
+            .collect();
+        assert_eq!(got, want, "{label}");
+    };
+    for case in cases {
+        run_case(case);
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

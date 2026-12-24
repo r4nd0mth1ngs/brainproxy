@@ -8,6 +8,7 @@ import { usePoll } from "../ui/usePoll";
 import { useActions } from "../ui/useActions.ts";
 import { subTabActions } from "../nav";
 import { browserFlag, browserProgress, hasChromium, type BrowserList } from "./browserCrawl";
+import { QuickChecks } from "./QuickCheckPanel";
 import { ScanPolicies, usePolicies } from "./ScanPolicies";
 import { describe as describePolicy, optInReason, optInsLeftOut, policyFacts, policyOf, policyScanArgs, type RuleInfo } from "./scanPolicy";
 import { maxRiskLabel, ofKind, passiveNote, scanScriptArgs, scriptFacts, SCRIPT_LIST_ARGS, type PassiveStats, type ScriptCheck } from "./scriptChecks.ts";
@@ -55,7 +56,7 @@ export function stateClass(state: string): string {
 
 export function ScannerView({ active }: { active: boolean }) {
   const app = useApp();
-  const [sub, setSub] = useState<"tasks" | "new" | "rules" | "policies">("tasks");
+  const [sub, setSub] = useState<"tasks" | "new" | "quick" | "rules" | "policies">("tasks");
   const [selected, setSelected] = useState<number | null>(null);
   const [picked, setPicked] = useState(new Set<number>()); // active rules chosen in Rules, used by New scan
   const [finished, setFinished] = useState<Job | null>(null);
@@ -85,7 +86,7 @@ export function ScannerView({ active }: { active: boolean }) {
   };
 
   useActions(
-    subTabActions("scanner", "Scans", [["tasks", "Tasks"], ["new", "New scan"], ["rules", "Rules"], ["policies", "Policies"]] as const, (s) => {
+    subTabActions("scanner", "Scans", [["tasks", "Tasks"], ["new", "New scan"], ["quick", "Quick checks"], ["rules", "Rules"], ["policies", "Policies"]] as const, (s) => {
       app.setTab("scanner");
       setSub(s);
     }),
@@ -105,6 +106,9 @@ export function ScannerView({ active }: { active: boolean }) {
         </button>
         <button className={sub === "new" ? "on" : ""} onClick={() => setSub("new")}>
           New scan
+        </button>
+        <button className={sub === "quick" ? "on" : ""} onClick={() => setSub("quick")} title="brainproxy's own checks for the vulnerabilities that matter now">
+          Quick checks
         </button>
         <button className={sub === "rules" ? "on" : ""} onClick={() => setSub("rules")}>
           Rules
@@ -138,6 +142,9 @@ export function ScannerView({ active }: { active: boolean }) {
       </div>
       <div className="fill" hidden={sub !== "new"}>
         <NewScan picked={picked} onLaunched={launched} active={sub === "new"} />
+      </div>
+      <div className="fill" hidden={sub !== "quick"}>
+        <QuickChecks active={active && sub === "quick"} onLaunched={launched} />
       </div>
       <div className="fill" hidden={sub !== "rules"}>
         <Rules active={active && sub === "rules"} picked={picked} setPicked={setPicked} />
@@ -524,17 +531,10 @@ function TargetedPicker({ picks, setPicks }: { picks: Pick[]; setPicks: (p: Pick
 
 function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunched: (id: number) => void; active: boolean }) {
   const app = useApp();
-  const [kind, setKind] = useState<"scan" | "targeted" | "crawl" | "php2shell" | "quick">("scan");
+  const [kind, setKind] = useState<"scan" | "targeted" | "crawl" | "php2shell">("scan");
   // Targeted scan: only the rules and checks picked in the search.
   const [picks, setPicks] = useState<Pick[]>([]);
   const audit = kind === "scan" || kind === "targeted";
-  // One-click checks for new CVEs from the brainproxy feed (tagged quick-check).
-  const [quick] = usePoll<{ checks: { id: string; name: string; severity: string }[] }>(
-    () => run(["checks", "list", "brainproxy", "--tags", "quick-check", "--limit", "200"]),
-    60000,
-  );
-  const [quickId, setQuickId] = useState("");
-  const quickCheck = quick?.checks.find((c) => c.id === quickId) ?? quick?.checks[0];
   const [f, setF] = useState(SCAN_DEFAULTS);
   const [hints, setHints] = useState<Suggestions | null>(null);
   // Downloaded Nuclei templates join active scans by default (high severity and up).
@@ -586,12 +586,12 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
   }, [picked]);
 
   const args = (): string[] =>
-    kind === "php2shell" || kind === "quick"
+    kind === "php2shell"
       ? [
           "scan",
           "active",
           ...urls(f.urls),
-          ...(kind === "quick" ? ["--no-rules", "--checks", "brainproxy", `--check-ids=${quickCheck?.id ?? ""}`] : ["--rules=100002"]),
+          "--rules=100002",
           ...opt("--auth", f.auth),
           ...opt("--concurrency", f.concurrency),
           ...opt("--rate", f.rate),
@@ -661,7 +661,6 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
         ];
 
   const launch = async () => {
-    if (kind === "quick" && !quickCheck) return app.toast("No quick checks installed (Overview › brainproxy checks)", "error");
     if (kind === "targeted" && !picks.length) return app.toast("Search and select at least one rule or check", "error");
     if (!audit && !list(f.urls).length)
       return app.toast(kind === "crawl" ? "Give at least one seed URL" : "Give at least one site", "error");
@@ -673,9 +672,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
           ? "Crawl"
           : kind === "php2shell"
             ? "PHP2Shell check"
-            : kind === "quick"
-              ? quickCheck?.name
-              : kind === "targeted"
+            : kind === "targeted"
                 ? `Targeted scan (${picks.length} selected)`
                 : "Active scan";
       app.toast(`${what} started (job ${d.job})`);
@@ -687,7 +684,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
   useActions([
     {
       id: "scan.start",
-      title: kind === "crawl" ? "Start the crawl" : kind === "php2shell" || kind === "quick" ? "Start the check" : "Start the scan",
+      title: kind === "crawl" ? "Start the crawl" : kind === "php2shell" ? "Start the check" : "Start the scan",
       group: "Scans",
       where: "scanner",
       hidden: !active,
@@ -732,11 +729,6 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
           <button className={kind === "php2shell" ? "on" : ""} onClick={() => setKind("php2shell")} title="CVE-2026-109618, CVE-2026-109619">
             PHP2Shell check
           </button>
-          {!!quick?.checks.length && (
-            <button className={kind === "quick" ? "on" : ""} onClick={() => setKind("quick")} title="Checks for new CVEs from the brainproxy feed">
-              CVE quick checks
-            </button>
-          )}
         </div>
         <span className="muted small grow">Runs in the background; every request stays inside the engagement scope.</span>
         <button className="btn small" onClick={() => app.openWizard(true)} title="Opens the step-by-step scan on the Overview">
@@ -798,21 +790,6 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
             </p>
           )
         ))}
-      {kind === "quick" && quick && (
-        <div className="sc-all">
-          <select className="input" value={quickCheck?.id ?? ""} onChange={(e) => setQuickId(e.target.value)}>
-            {quick.checks.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <p className="muted small">
-            Runs only this check from the brainproxy feed on each site: a few requests per site, inside the engagement scope.
-            New quick checks arrive with the daily update, without a new app version.
-          </p>
-        </div>
-      )}
       {kind === "php2shell" && (
         <p className="muted small sc-all">
           Looks for PHP2Shell (CVE-2026-109618, CVE-2026-109619) on each site: a reported PHP version without the fix, or
@@ -823,7 +800,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
       {!audit || mode !== "recorded" ? (
         <label className="sc-field">
           <span className="label">
-            {kind === "php2shell" || kind === "quick"
+            {kind === "php2shell"
               ? "Sites to check"
               : kind === "crawl" || mode === "crawl"
                 ? "Sites to crawl (start URLs)"
@@ -991,7 +968,7 @@ function NewScan({ picked, onLaunched, active }: { picked: Set<number>; onLaunch
       )}
       <div className="row gap">
         <button className="btn primary" onClick={launch}>
-          Start {kind === "crawl" ? "crawl" : kind === "php2shell" || kind === "quick" ? "check" : "scan"}
+          Start {kind === "crawl" ? "crawl" : kind === "php2shell" ? "check" : "scan"}
         </button>
         <button className="btn" onClick={() => setF({ ...SCAN_DEFAULTS, urls: hints?.origins.join("\n") ?? "" })}>
           Reset

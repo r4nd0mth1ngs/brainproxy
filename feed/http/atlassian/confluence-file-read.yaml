@@ -1,0 +1,37 @@
+id: bp-confluence-cve-2026-21589
+info:
+  name: "Confluence version with the unauthenticated file read (CVE-2026-21589)"
+  severity: critical
+  confidence: medium
+  description: |
+    The Confluence version shown on the login page is affected by CVE-2026-21589: anyone can
+    read files of the web application, its configuration among them, and with Crowd
+    connected that can include its credentials. It is exploited in the wild. The version is
+    read from a page anyone can open; the check doesn't try to read a file. A site protected
+    by a firewall rule instead of the update is reported too.
+  remediation: |
+    Update Confluence to 9.2.26, 10.2.19 or later, then change the credentials in its
+    configuration files.
+  reference:
+    - https://labs.watchtowr.com/you-wont-hear-about-these-even-in-myths-atlassian-jira-confluence-and-more-pre-auth-arbitrary-file-read-cve-2026-21589/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-21589
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,atlassian,confluence,kev,version,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/login.action"]
+  host-redirects: true
+  extractors:
+    - type: regex
+      name: confluence
+      group: 1
+      regex: ['<meta name="ajs-version-number" content="(\d{1,2}\.\d{1,3}\.\d{1,3})']
+  matchers-condition: and
+  matchers:
+    - {type: word, case-insensitive: true, words: [confluence]}
+    - type: dsl
+      condition: or
+      dsl:
+        - "compare_versions(confluence, '< 9.2.26')"
+        - "compare_versions(confluence, '>= 9.3.0, < 10.2.19')"

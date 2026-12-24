@@ -1,0 +1,35 @@
+id: bp-teamcity-cve-2026-136858
+info:
+  name: "TeamCity version with the build agent takeover (CVE-2026-136858)"
+  severity: critical
+  confidence: medium
+  description: |
+    The TeamCity version on the login page is affected by CVE-2026-136858: without logging
+    in, an attacker can take over an authorised build agent and read the secrets of the
+    builds it runs. It is exploited in the wild. JetBrains also fixes it with a patch
+    plugin, which probably leaves the version as it was, so check for the plugin before
+    reporting this as confirmed.
+  remediation: |
+    Update TeamCity to 2026.1.7, 2026.2.3, 2026.3 or later, or install JetBrains' patch
+    plugin, then change the secrets its builds use.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-136858
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,teamcity,jetbrains,ci,kev,version,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/login.html"]
+  extractors:
+    - type: regex
+      name: teamcity
+      group: 1
+      regex: ['Version</span> {0,3}(\d{4}\.\d{1,2}(?:\.\d{1,3})?)']
+  matchers-condition: and
+  matchers:
+    - {type: word, words: [TeamCity]}
+    - type: dsl
+      condition: or
+      dsl:
+        - "compare_versions(teamcity, '< 2026.1.7')"
+        - "compare_versions(teamcity, '>= 2026.2, < 2026.2.3')"

@@ -1,0 +1,45 @@
+id: bp-drupal-jsonapi-disclosure
+info:
+  name: "Drupal version with the JSON:API information disclosure (CVE-2026-154269)"
+  severity: medium
+  confidence: medium
+  description: |
+    The Drupal core version is one CVE-2026-154269 affects, and JSON:API, the module it is
+    in, answers: people without permission can learn of content they can't open. Drupal
+    rates it critical and it is exploited. The version is read from the installer page and
+    the check asks for the JSON:API entry point only; it doesn't read restricted content, so
+    whether anything is disclosed depends on the site.
+  remediation: |
+    Update Drupal core to 10.6.24, 11.4.15, 11.5.1 or later, or uninstall the JSON:API
+    module if nothing uses it.
+  reference:
+    - https://www.drupal.org/sa-core-2026-020
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-154269
+  classification:
+    cwe-id: CWE-200
+  tags: cve,cve2026,drupal,jsonapi,kev,version,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/core/install.php"]
+  extractors:
+    - type: regex
+      name: drupal
+      internal: true
+      group: 1
+      regex: ['drupalSettingsLoader\.js\?v=(\d{1,3}\.\d{1,3}\.\d{1,3})']
+- method: GET
+  path: ["{{BaseURL}}/jsonapi"]
+  headers: {Accept: application/vnd.api+json}
+  extractors:
+    - {type: dsl, name: version, dsl: [drupal]}
+  matchers-condition: and
+  matchers:
+    - type: dsl
+      dsl: ["status_code == 200 && contains(to_lower(content_type), 'application/vnd.api+json')"]
+    - type: dsl
+      condition: or
+      dsl:
+        - "compare_versions(drupal, '>= 8.0.0, < 10.6.24')"
+        - "compare_versions(drupal, '>= 11.0.0, < 11.4.15')"
+        - "compare_versions(drupal, '= 11.5.0')"
+        - "compare_versions(drupal, '= 12.0.0')"

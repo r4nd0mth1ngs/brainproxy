@@ -1,0 +1,60 @@
+id: bp-wordpress-core-2026-11
+info:
+  name: "WordPress core without the fix for CVE-2026-119977"
+  severity: high
+  confidence: medium
+  description: |
+    The site's feed names its WordPress version, and that release is missing the fix for
+    CVE-2026-119977, a race while core upgrades itself that is exploited in the wild. Each
+    branch has its own fixed release, and the version is compared within its branch.
+    Releases two or more behind the fixed one also lack the fix for CVE-2026-87902, a local
+    file inclusion that can run code with some themes. The check reads the feed and nothing
+    else. A host that patches WordPress without changing its version is reported too.
+  remediation: |
+    Update WordPress to the newest release of its branch, or better to the newest branch
+    (7.1.4 or later), and leave automatic background updates on.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-119977
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-87902
+    - https://github.com/WordPress/wordpress-develop/security/advisories/GHSA-7hp8-65ch-5whp
+  classification:
+    cwe-id: CWE-362
+  tags: cve,cve2026,wordpress,kev,version,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/feed/"]
+  host-redirects: true
+  extractors:
+    - type: regex
+      name: wp
+      group: 1
+      regex: ['<generator>https?://wordpress\.org/\?v=(\d{1,2}\.\d{1,2}(?:\.\d{1,3})?)</generator>']
+  matchers:
+    - type: dsl
+      condition: or
+      dsl:
+        - "compare_versions(wp, '>= 7.1.0, < 7.1.4')"
+        - "compare_versions(wp, '>= 7.0.0, < 7.0.8')"
+        - "compare_versions(wp, '>= 6.9.0, < 6.9.11')"
+        - "compare_versions(wp, '>= 6.8.0, < 6.8.12')"
+        - "compare_versions(wp, '>= 6.7.0, < 6.7.11')"
+        - "compare_versions(wp, '>= 6.6.0, < 6.6.11')"
+        - "compare_versions(wp, '>= 6.5.0, < 6.5.14')"
+        - "compare_versions(wp, '>= 6.4.0, < 6.4.14')"
+        - "compare_versions(wp, '>= 6.3.0, < 6.3.14')"
+        - "compare_versions(wp, '>= 6.2.0, < 6.2.15')"
+        - "compare_versions(wp, '>= 6.1.0, < 6.1.16')"
+        - "compare_versions(wp, '>= 6.0.0, < 6.0.18')"
+        - "compare_versions(wp, '>= 5.9.0, < 5.9.20')"
+        - "compare_versions(wp, '>= 5.8.0, < 5.8.19')"
+        - "compare_versions(wp, '>= 5.7.0, < 5.7.21')"
+        - "compare_versions(wp, '>= 5.6.0, < 5.6.23')"
+        - "compare_versions(wp, '>= 5.5.0, < 5.5.24')"
+        - "compare_versions(wp, '>= 5.4.0, < 5.4.25')"
+        - "compare_versions(wp, '>= 5.3.0, < 5.3.27')"
+        - "compare_versions(wp, '>= 5.2.0, < 5.2.30')"
+        - "compare_versions(wp, '>= 5.1.0, < 5.1.28')"
+        - "compare_versions(wp, '>= 5.0.0, < 5.0.31')"
+        - "compare_versions(wp, '>= 4.9.0, < 4.9.35')"
+        - "compare_versions(wp, '>= 4.8.0, < 4.8.34')"
+        - "compare_versions(wp, '>= 4.7.0, < 4.7.39')"

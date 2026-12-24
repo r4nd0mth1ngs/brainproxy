@@ -1,0 +1,32 @@
+id: bp-drupal-installer-exposed
+info:
+  name: "Drupal installer is open (CVE-2026-136716, CVE-2026-132165)"
+  severity: high
+  confidence: high
+  description: |
+    /core/install.php serves the first step of the Drupal installer instead of saying Drupal
+    is already installed. Anyone who can reach it can try to set the site up as their own,
+    and CVE-2026-136716 and CVE-2026-132165 turn an unusual or incomplete install state into
+    a takeover; both are exploited. The check reads that one page and never submits the
+    form. A site that is being installed right now looks the same.
+  remediation: |
+    Finish the installation, or block /core/install.php at the web server. Update Drupal
+    core to 10.6.23, 11.3.23, 11.4.14 or later.
+  reference:
+    - https://www.drupal.org/sa-core-2026-019
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-136716
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-132165
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,drupal,kev,exposure,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/core/install.php"]
+  host-redirects: true
+  matchers-condition: and
+  matchers:
+    - {type: status, status: [200]}
+    - type: word
+      words: ['value="install_select_language_form"']
+    - type: word
+      words: ['Drupal']

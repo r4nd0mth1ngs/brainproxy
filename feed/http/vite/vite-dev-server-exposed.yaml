@@ -1,0 +1,30 @@
+id: bp-vite-dev-server-exposed
+info:
+  name: "Vite development server is reachable (CVE-2026-140097 exposure)"
+  severity: medium
+  confidence: high
+  description: |
+    The site is served by Vite's development server, which is meant for a developer's own
+    machine: it hands out the project's source. CVE-2026-140097 also lets an attacker who
+    can reach it read files and run code, and is exploited. This shows the server is
+    reachable, not which version it is. The check asks for Vite's own client script only.
+  remediation: |
+    Build the site (vite build) and serve the result from a web server. Where a development
+    server has to be reachable, restrict who can connect, and update Vite to 6.4.6, 7.3.8,
+    8.1.7, 8.2.5, 8.3.7 or later.
+  reference:
+    - https://github.com/advisories/GHSA-p4f5-76q4-ffq7
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-140097
+  classification:
+    cwe-id: CWE-489
+  tags: cve,cve2026,vite,nodejs,kev,exposure,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/@vite/client"]
+  matchers-condition: and
+  matchers:
+    - type: dsl
+      dsl: ["status_code == 200 && contains(to_lower(content_type), 'javascript')"]
+    - type: word
+      condition: or
+      words: ["vite:ws:connect", "vite-hmr"]

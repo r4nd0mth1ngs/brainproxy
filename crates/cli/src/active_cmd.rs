@@ -137,6 +137,16 @@ pub struct ActiveArgs {
     /// Every request a check sends is recorded in history (source scan), finding or not.
     #[arg(long, value_delimiter = ',', value_name = "SELECTOR")]
     checks: Vec<String>,
+    /// Run the quick checks: brainproxy's own checks for the vulnerabilities that matter now, from
+    /// its feed (`checks update --source brainproxy`), a few requests per site. A scan that isn't
+    /// narrowed (by --rules, --no-rules, --check-ids, --history-id, --where, or a policy that runs only the rules it names) runs the installed
+    /// ones anyway; this asks for them in any scan, and fails when none are installed. With
+    /// --no-rules, only them; --check-ids then picks some.
+    #[arg(long, conflicts_with = "no_quick_checks")]
+    quick_checks: bool,
+    /// Leave the quick checks out.
+    #[arg(long)]
+    no_quick_checks: bool,
     /// Active script checks to run as well (`scan script add --active`): their names
     /// (comma-separated), `all` for every one that is switched on, or `none` (not --policy's
     /// either). They send requests a script describes, built, checked and sent as the rules'
@@ -288,7 +298,11 @@ impl ActiveArgs {
             // Without --rules the opt-in rules didn't run either, so they aren't covered.
             exclude_rules: if self.rules.is_empty() { numbers(&skipped()) } else { numbers(&self.exclude_rules) },
             ported_rules: !self.no_rules,
-            check_ids: if !self.checks.is_empty() && by_id_only { self.check_ids.clone() } else { vec![] },
+            check_ids: if (!self.checks.is_empty() || self.quick_checks) && by_id_only {
+                self.check_ids.clone()
+            } else {
+                vec![]
+            },
             crawled: self.crawl,
             // With --policy, the job's result says which rules ran and at what thresholds.
             threshold: self.threshold.map_or(Default::default(), |t| t.get()),
@@ -339,6 +353,18 @@ impl ActiveArgs {
 
     fn api_selection(&self) -> api::Selection {
         crate::import_cmd::selection(&self.include_methods, self.only.clone())
+    }
+
+    /// Whether the quick checks run: asked for, or part of a scan nothing narrows.
+    /// A policy that leaves off the rules it doesn't name narrows it too.
+    fn wants_quick_checks(&self, policy: Option<&Policy>) -> bool {
+        let narrowed = self.no_rules
+            || policy.is_some_and(|p| !p.enabled)
+            || !self.rules.is_empty()
+            || !self.check_ids.is_empty()
+            || !self.history_ids.is_empty()
+            || self.where_sql.is_some();
+        self.quick_checks || (!narrowed && !self.no_quick_checks)
     }
 
     fn preset(&self) -> Option<Preset> {
@@ -471,12 +497,15 @@ pub fn active(project: &Path, home: &Path, args: ActiveArgs, out: &Out) -> Resul
         return Err(Error::InvalidInput("--crawl needs at least one URL to start from".into()));
     }
     let script_names = script_names(project, &args, policy.as_ref().map(|(_, p)| p))?;
-    if args.no_rules && args.checks.is_empty() && script_names.is_empty() {
-        return Err(Error::InvalidInput("--no-rules needs --checks or --scripts".into()));
+    if args.no_rules && args.checks.is_empty() && script_names.is_empty() && !args.quick_checks {
+        return Err(Error::InvalidInput("--no-rules needs --quick-checks, --checks or --scripts".into()));
     }
     let oob = if args.no_oob { None } else { crate::oob_cmd::running(&Store::open(project)?)?.map(|s| s.endpoint) };
     let (prune, prune_hint) = prune(project, &args)?;
-    let (checks, check_summary) = load_checks(project, home, &args, band, oob.is_some())?;
+    let (mut checks, mut check_summary) = load_checks(project, home, &args, band, oob.is_some())?;
+    if args.wants_quick_checks(policy.as_ref().map(|(_, p)| p)) {
+        add_quick_checks(home, &args, &mut checks, &mut check_summary)?;
+    }
     let browser = args.browser.then(|| crate::browser_cmd::chromium(args.browser_id.as_deref())).transpose()?;
     if args.background {
         if let Some(source) = &args.api {
@@ -1078,6 +1107,53 @@ fn load_checks(
         )));
     }
     Ok((selected, summary))
+}
+
+/// The tag that makes a check of the brainproxy feed a quick check.
+const QUICK_CHECK_TAG: &str = "quick-check";
+
+/// Adds the installed quick checks to `checks`, whatever severity --checks was limited to, and
+/// says how many in the summary. Only a scan that asked for them fails when they can't run.
+fn add_quick_checks(
+    home: &Path,
+    args: &ActiveArgs,
+    checks: &mut Vec<checks::Check>,
+    summary: &mut serde_json::Value,
+) -> Result<(), Error> {
+    let store = checks::resolve_selectors(home, &["brainproxy".to_string()]);
+    let missing = || {
+        Error::NotFound(
+            "quick checks: none installed; get them with `brainproxy checks update --source brainproxy`".into(),
+        )
+    };
+    if !store.iter().any(|p| p.is_dir()) {
+        return if args.quick_checks { Err(missing()) } else { Ok(()) };
+    }
+    let loaded = match checks::load(&store, &checks::LoadOptions::default()) {
+        Ok(l) => l,
+        Err(e) if args.quick_checks => return Err(e),
+        Err(e) => {
+            // The rest of the scan is worth having without them.
+            summary["quick_checks_problem"] = json!(e.to_string());
+            return Ok(());
+        }
+    };
+    let filter =
+        checks::Filter { ids: args.check_ids.clone(), tags: vec![QUICK_CHECK_TAG.into()], ..Default::default() };
+    let quick: Vec<checks::Check> = loaded.checks.into_iter().filter(|c| filter.keep(c)).collect();
+    if quick.is_empty() && args.quick_checks {
+        return Err(match args.check_ids.is_empty() {
+            true => missing(),
+            false => Error::InvalidInput(format!("no quick check has the id {}", args.check_ids.join(", "))),
+        });
+    }
+    if quick.is_empty() {
+        return Ok(());
+    }
+    summary["quick_checks"] = json!(quick.len());
+    let have: std::collections::HashSet<String> = checks.iter().map(|c| c.id.clone()).collect();
+    checks.extend(quick.into_iter().filter(|c| !have.contains(&c.id)));
+    Ok(())
 }
 
 /// Which requests to attack.

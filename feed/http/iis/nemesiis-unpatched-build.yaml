@@ -1,0 +1,41 @@
+id: bp-nemesiis-unpatched-build
+info:
+  name: "NemesIIS: ASP.NET build without the fix (CVE-2026-142748)"
+  severity: critical
+  confidence: high
+  description: |
+    An ASP.NET error page names the build of the .NET Framework's System.Web, and that build
+    is older than the fix for CVE-2026-142748 (NemesIIS): text in a request's path reaches
+    ASP.NET's page compiler, so anyone who can reach the site can run code on it. It is
+    exploited in the wild, by a worm among others. Builds of .NET Framework 3.5 from
+    2.0.50727.8990 to 2.0.50727.9191 are fixed on some Windows versions and not on others,
+    so they aren't reported. The check asks for one page that doesn't exist and reads the
+    error page.
+  remediation: |
+    Install Microsoft's December 2026 .NET Framework update and, separately, the Windows
+    out-of-band update of 10 December, which fixes CVE-2026-105519 and not this one. Restart
+    the machine, not only IIS, then rotate the ASP.NET machine keys and look for signs of
+    compromise: w3wp.exe starting vbc.exe or a shell. Turn customErrors on so error pages
+    don't name the build.
+  reference:
+    - https://slcyber.io/research/nemesiis
+    - https://censys.com/blog/nemesiis-cve-2026-142748-technical-analysis
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-142748
+  classification:
+    cwe-id: CWE-94
+  tags: cve,cve2026,iis,aspnet,nemesiis,kev,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/{{randstr}}.aspx"]
+  extractors:
+    - type: regex
+      name: build
+      part: body
+      group: 1
+      regex: ['ASP\.NET Version:\s{0,4}(\d{1,2}\.\d{1,2}\.\d{1,6}(?:\.\d{1,6})?)']
+  matchers-condition: or
+  matchers:
+    - {type: dsl, name: "3.5 (2.0.50727) before every fixed build", dsl: ["compare_versions(build, '>= 2.0.50727, < 2.0.50727.8990')"]}
+    - {type: dsl, name: "4.6.2 to 4.7.2 before 4.7.4152", dsl: ["compare_versions(build, '>= 4.6.0, < 4.7.4152')"]}
+    - {type: dsl, name: "4.8 before 4.8.4813", dsl: ["compare_versions(build, '>= 4.8.0, < 4.8.4813')"]}
+    - {type: dsl, name: "4.8.1 before 4.8.9366", dsl: ["compare_versions(build, '>= 4.8.9000, < 4.8.9366')"]}

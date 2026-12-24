@@ -240,9 +240,8 @@ http:
 - `info.confidence` sets the finding confidence (Nuclei has none; default medium).
 - `body-hex: 8f00807b7d03` (instead of `body`, on `path` requests): the body as bytes,
   sent as is, for data that isn't text, such as a compressed body. No placeholders.
-- The tag `quick-check` on a brainproxy feed check makes it a one-click check under
-  Scans › New scan › CVE quick checks (`scan active --no-rules --checks brainproxy
-  --check-ids <id>`).
+- The tag `quick-check` on a brainproxy feed check puts it under Scans › Quick checks and in
+  every scan nothing narrows (`--quick-checks`, `--no-quick-checks`), whatever its severity.
 
 ### Passive checks
 
@@ -279,8 +278,8 @@ A passive rescan keeps the findings of such checks rather than removing them.
 
 brainproxy's own checks for new CVEs ship as data, between releases: `checks update
 --source brainproxy`, the Overview's **brainproxy checks** row, and, with the daily version
-check on (Settings › Rules & Updates), once a day by itself. Guided Standard and Thorough
-scans include its active checks.
+check on (Settings › Rules & Updates), once a day by itself. Scans include its quick checks,
+and guided Standard and Thorough scans its other active checks too.
 
 - The feed is the repository's `feed/` folder: templates, `feed.json` (every file with its
   sha256), and `feed.sig`, an Ed25519 signature over `feed.json` by a key listed in

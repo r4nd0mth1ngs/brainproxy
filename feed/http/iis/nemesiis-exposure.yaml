@@ -1,0 +1,36 @@
+id: bp-nemesiis-exposure
+info:
+  name: "NemesIIS: ASP.NET on .NET Framework is reachable (CVE-2026-142748 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The server runs classic ASP.NET (.NET Framework), the component CVE-2026-142748
+    (NemesIIS) is in: unauthenticated remote code execution, exploited in the wild. This
+    shows the component is reachable, not that it is unpatched: no safe remote test for that
+    is known, so check the installed update on the server. ASP.NET Core and .NET 5 or later
+    aren't affected. The check asks for the site's root and for one page that doesn't exist,
+    and sends nothing that exploits the flaw.
+  remediation: |
+    Install Microsoft's December 2026 .NET Framework update and, separately, the Windows
+    out-of-band update of 10 December, which fixes CVE-2026-105519 and not this one. Restart
+    the machine, not only IIS, then rotate the ASP.NET machine keys and look for signs of
+    compromise: w3wp.exe starting vbc.exe or a shell.
+  reference:
+    - https://slcyber.io/research/nemesiis
+    - https://censys.com/blog/nemesiis-cve-2026-142748-technical-analysis
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-142748
+  classification:
+    cwe-id: CWE-94
+  tags: cve,cve2026,iis,aspnet,nemesiis,kev,exposure,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+    - "{{BaseURL}}/{{randstr}}.aspx"
+  req-condition: true
+  matchers-condition: or
+  matchers:
+    - {type: dsl, name: X-AspNet-Version header, dsl: ["regex('(?im)^x-aspnet-version: *[24][.]', all_headers_1) || regex('(?im)^x-aspnet-version: *[24][.]', all_headers_2)"]}
+    - {type: dsl, name: ASP.NET error page, dsl: ["contains(body_2, 'Microsoft .NET Framework Version:') || contains(body_2, \"Server Error in '\")"]}
+    - {type: dsl, name: ASP.NET error redirect, dsl: ["contains(to_lower(all_headers_2), 'aspxerrorpath=')"]}
+    - {type: dsl, name: Web Forms page, dsl: ["contains(body_1, 'name=\"__VIEWSTATE\"') && contains(body_1, 'name=\"__VIEWSTATEGENERATOR\"')"]}

@@ -965,9 +965,16 @@ a script step is handed the whole set, so it takes one of at most 1,000,000.
 - **New scan › PHP2Shell check:** checks the listed sites for PHP2Shell (CVE-2026-109618,
   CVE-2026-109619) with active rule 100002 only, a few requests per site. See
   [ACTIVE_RULES.md](ACTIVE_RULES.md#brainproxys-own-rules).
-- **New scan › CVE quick checks:** one check for a new CVE from the brainproxy checks
-  feed, run on the listed sites (for example whether a site decodes Brotli request
-  bodies, CVE-2026-111497). New ones arrive with the daily feed update.
+- **Quick checks:** brainproxy's own checks for the vulnerabilities that matter now, from its
+  signed feed: run all of them or the ones you tick on the listed sites, a few requests per
+  site. None exploits the flaw it looks for, so a finding says what was seen (a version, an
+  exposed component) and what could make it wrong. *exploited* marks those in CISA's
+  catalogue. New ones arrive with the daily feed update. On the command line:
+  `scan active URL --no-rules --quick-checks` (`--check-ids` picks some). Every other scan
+  runs the installed ones too, unless something narrows it (`--rules`, `--no-rules`,
+  `--check-ids`, `--history-id`, `--where`, a policy that runs only the rules it names) or
+  `--no-quick-checks` leaves them out; the
+  result's `checks.quick_checks` says how many ran.
 - **Policies:** saved scan policies, each a choice of which active rules run, at what strength,
   and how sure a rule must be to raise a finding (its threshold). Pick a saved one or *New
   policy*, set the strength and threshold every rule gets, untick *Rules on unless turned off*
