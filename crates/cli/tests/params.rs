@@ -285,6 +285,9 @@ fn a_run_keeps_to_its_scope_and_its_limits() {
     let d = mine(&p, &["--url", &url, "--max-requests", "20"]);
     assert_eq!((d["stopped"].as_bool(), d["requests"].as_u64()), (Some(true), Some(20)), "{d}");
     assert_eq!(sent.load(Ordering::Relaxed), 20);
+    // Also when several wait their turn under a rate at the moment the last one is sent.
+    let d = mine(&p, &["--url", &url, "--max-requests", "20", "-c", "10", "--rate", "40"]);
+    assert_eq!((d["requests"].as_u64(), sent.load(Ordering::Relaxed)), (Some(20), 40), "{d}");
     let (code, v) = run(&p, &["params", "--url", "http://127.0.0.2/"]);
     assert_eq!((code != 0, v["error"]["kind"].as_str()), (true, Some("out_of_scope")), "{v}");
     let (_, v) = run(&p, &["params", "--url", &url, "--in", "query", "--background"]);

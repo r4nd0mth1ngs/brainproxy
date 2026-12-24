@@ -226,7 +226,15 @@ impl Miner {
             if let Some(l) = &self.limiter {
                 l.wait().await;
             }
-            self.sent.fetch_add(1, Ordering::Relaxed);
+            // Again after the wait, and the request claimed in one step: others passed the check
+            // above at the same time.
+            if self.over().is_some() {
+                return Err(Fail::Over);
+            }
+            if self.sent.fetch_add(1, Ordering::Relaxed) >= self.max_requests {
+                self.sent.fetch_sub(1, Ordering::Relaxed);
+                return Err(Fail::Over);
+            }
             let sent = self.rows.send_with(&self.client, self.auth.as_deref(), Tool::Fuzz, &request, &self.target);
             let (ids, answer) = Box::pin(sent).await;
             let exchange = match answer {
