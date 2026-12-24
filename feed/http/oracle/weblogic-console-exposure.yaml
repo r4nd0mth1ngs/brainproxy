@@ -1,0 +1,38 @@
+id: bp-weblogic-console-exposure
+info:
+  name: "WebLogic Server console is reachable (October and November 2026 flaws, exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the sign-in page of the Oracle WebLogic Server administration console.
+    Oracle's October and November 2026 updates fix several flaws that let an unauthenticated
+    attacker take over the server, CVE-2026-91323, CVE-2026-83399 and CVE-2026-91456 among
+    them, in 12.2.1.4.0, 14.1.1.0.0, 14.1.2.0.0 and 15.1.1.0.0. The page can name the
+    release, but not the patch level. This shows that the product is reachable, not that it
+    is vulnerable: the installed version isn't visible without signing in, so compare it
+    with the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Apply the current patch set update for your WebLogic release, and allow the console, T3
+    and IIOP only from a management network.
+  reference:
+    - https://www.oracle.com/security-alerts/cpuoct2026.html
+    - https://www.oracle.com/security-alerts/cspunov2026.html
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-91323
+  tags: cve,cve2026,oracle,weblogic,exposure,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/console/login/LoginForm.jsp'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['WebLogic Server']
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: or
+        words: ['j_username', 'j_security_check']

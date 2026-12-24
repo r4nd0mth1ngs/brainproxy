@@ -1,0 +1,42 @@
+id: bp-redcap-survey-rce
+info:
+  name: "REDCap remote code execution from a public survey (CVE-2026-90817)"
+  severity: critical
+  confidence: medium
+  description: |
+    Anyone with a link to a public survey can run code on this REDCap. It is exploited and
+    on CISA's list. The check reads the version from the redcap_v folder in the addresses of
+    the sign-in page's files; it doesn't open a survey. The check compares a version number,
+    so it can't see a fix added without changing the number, or a rule in front of the
+    server that blocks the attack.
+  remediation: |
+    Update to REDCap 16.0.49 (LTS), 17.3.10 or 17.4.4 or later. Then look for new files in
+    the temp and edocs folders and for administrator accounts you don't know, and change the
+    database password.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-90817
+  classification:
+    cwe-id: CWE-94
+  tags: cve,cve2026,redcap,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+    - "{{BaseURL}}/redcap/"
+  host-redirects: true
+  stop-at-first-match: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["/redcap_v(\\d+\\.\\d+\\.\\d+)/"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-90817"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, 'REDCap')"
+        - "compare_versions(ver, '>= 13.3.0, < 16.0.49') || compare_versions(ver, '>= 16.1.0, < 17.3.10') || compare_versions(ver, '>= 17.4.0, < 17.4.4')"

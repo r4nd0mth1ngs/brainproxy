@@ -1,0 +1,43 @@
+id: bp-yootheme-pro-rce
+info:
+  name: "YOOtheme Pro remote code execution on Joomla (CVE-2026-154967, CVE-2026-102785)"
+  severity: critical
+  confidence: medium
+  description: |
+    Anyone can run PHP on this Joomla site through its YOOtheme Pro template.
+    CVE-2026-154967 was fixed on 23 December 2026 and web shells were found on affected
+    sites a day later; CVE-2026-102785 (5.0.0 to 5.0.52) is also marked as exploited. The
+    check reads the version from the template's manifest. The check compares a version
+    number, so it can't see a fix added without changing the number, or a rule in front of
+    the server that blocks the attack.
+  remediation: |
+    Update YOOtheme Pro to 5.0.60 or 4.5.38 or later. Updating doesn't remove a backdoor:
+    look for new PHP files, also in the media and cache folders, and for administrators you
+    don't know.
+  reference:
+    - https://yootheme.com/support/yootheme-pro/changelog
+    - https://mysites.guru/blog/yootheme-pro-5-0-60-security-release/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-154967
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-102785
+  classification:
+    cwe-id: CWE-94
+  tags: cve,cve2026,joomla,yootheme,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/templates/yootheme/templateDetails.xml"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["<version>\\s*(\\d+\\.\\d+\\.\\d+)"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-154967"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '<name>yootheme</name>')"
+        - "compare_versions(ver, '>= 4.5.0, < 4.5.37') || compare_versions(ver, '>= 5.0.0, < 5.0.60')"

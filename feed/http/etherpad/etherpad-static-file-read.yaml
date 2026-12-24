@@ -1,0 +1,39 @@
+id: bp-etherpad-static-file-read
+info:
+  name: "Etherpad file read without a login (CVE-2026-114516)"
+  severity: high
+  confidence: medium
+  description: |
+    Anyone can read files from this Etherpad's server through its static file handler, among
+    them the settings with the administrator password and database credentials. The check
+    reads /health and asks for no other file. The check compares a version number, so it
+    can't see a fix added without changing the number, or a rule in front of the server that
+    blocks the attack.
+  remediation: |
+    Update to Etherpad 3.3.3 or later (3.3.30 has later fixes), then change the
+    administrator password and the database credentials and delete SESSIONKEY.txt and
+    APIKEY.txt so new ones are made.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-114516
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,etherpad,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/health"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"releaseId\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-114516"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"status\":\"pass\"')"
+        - "compare_versions(ver, '>= 1.8.14, < 3.3.3')"

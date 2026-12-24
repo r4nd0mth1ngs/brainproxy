@@ -1,0 +1,31 @@
+id: bp-ivanti-vtm-exposure
+info:
+  name: "Ivanti Virtual Traffic Manager administration is reachable (CVE-2026-141275 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the administration sign-in page of Ivanti Virtual Traffic Manager.
+    CVE-2026-141275 gives an unauthenticated attacker full administrator access to versions
+    before 22.9R7. This shows that the product is reachable, not that it is vulnerable: the
+    installed version isn't visible without signing in, so compare it with the fixed
+    releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update to 22.9R7 or later and allow the administration port only from a management
+    network.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-141275
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,ivanti,vtm,exposure,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/apps/zxtm/login.cgi'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['Login (Virtual Traffic Manager']

@@ -1,0 +1,31 @@
+id: bp-nextjs-middleware-bypass-passive
+info:
+  name: "Next.js middleware bypass (CVE-2025-29927)"
+  severity: high
+  confidence: medium
+  description: |
+    A script this site served names a Next.js version where a request with one extra header
+    skips the middleware, and with it any login check made there. CVE-2025-29927 was added
+    to CISA's list of exploited flaws in late 2026. Only self-hosted sites that check access
+    in middleware are exposed. The check reads the version Next.js puts in window.next in
+    scripts the browser already loaded, and never sends the header. The check compares a
+    version number, so it can't see a fix added without changing the number, or a rule in
+    front of the server that blocks the attack.
+  remediation: |
+    Update to a supported Next.js release; the first fixed versions were 12.3.5, 13.5.9,
+    14.2.25 and 15.2.3. Until then, drop the x-middleware-subrequest header at the proxy,
+    and check access in the route too, not only in middleware.
+  reference:
+    - https://github.com/vercel/next.js/security/advisories/GHSA-f82v-jwr5-mffw
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-29927
+  classification:
+    cwe-id: CWE-285
+  tags: cve,cve2025,nextjs,kev,passive
+scope: passive
+http:
+- extractors:
+    - {type: regex, name: ver, group: 1, regex: ["window\\.next\\s*=\\s*\\{\\s*version\\s*:\\s*[\"'](\\d+\\.\\d+\\.\\d+)[\"']"]}
+  matchers:
+    - type: dsl
+      name: "CVE-2025-29927"
+      dsl: ["compare_versions(ver, '>= 11.1.4, < 12.3.5') || compare_versions(ver, '>= 13.0.0, < 13.5.9') || compare_versions(ver, '>= 14.0.0, < 14.2.25') || compare_versions(ver, '>= 15.0.0, < 15.2.3')"]

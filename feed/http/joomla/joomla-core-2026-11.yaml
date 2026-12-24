@@ -1,0 +1,44 @@
+id: bp-joomla-core-2026-11
+info:
+  name: "Joomla without the November 2026 security release (CVE-2026-126045 and others)"
+  severity: high
+  confidence: medium
+  description: |
+    This Joomla is missing the release of 24 November 2026. CVE-2026-126045 lets a request
+    include local language files from other folders, CVE-2026-123214 leaves the web
+    installer usable while its folder exists, and CVE-2026-127297 can expose a log file as a
+    script. The project rates each critical but says each needs a certain setup. The check
+    reads the version from Joomla's own manifest. The check compares a version number, so it
+    can't see a fix added without changing the number, or a rule in front of the server that
+    blocks the attack.
+  remediation: |
+    Update to Joomla 5.4.12 or 6.2.2 or later (5.4.11 and 6.2.1 are the first fixed
+    versions). Joomla 4 and older get no fixes. Delete the installation folder.
+  reference:
+    - https://developer.joomla.org/security-centre/1110-20261112-core-local-file-inclusion-through-language-parameter.html
+    - https://developer.joomla.org/security-centre/1109-20261111-core-missing-authentication-in-web-installer.html
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-127297
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,joomla,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/administrator/manifests/files/joomla.xml"
+    - "{{BaseURL}}/language/en-GB/langmetadata.xml"
+  stop-at-first-match: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["<version>(\\d+\\.\\d+\\.\\d+)</version>"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-126045, CVE-2026-123214, CVE-2026-127297"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '<name>files_joomla</name>') || (contains(body, '<metafile') && contains(body, 'Joomla'))"
+        - "compare_versions(ver, '>= 1.6.0, < 5.4.11') || compare_versions(ver, '>= 6.0.0, < 6.2.1')"

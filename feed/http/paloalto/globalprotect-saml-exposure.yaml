@@ -1,0 +1,37 @@
+id: bp-globalprotect-saml-exposure
+info:
+  name: "GlobalProtect with SAML sign-in is reachable (CVE-2026-0342 exposure)"
+  severity: low
+  confidence: medium
+  description: |
+    The site is a GlobalProtect portal or gateway that signs users in with SAML, which is
+    one of the setups Palo Alto Networks lists as affected by CVE-2026-0342: an
+    unauthenticated attacker can stop the firewall working, or send requests to internal
+    services through it. It is exploited in the wild. The check makes the request every
+    GlobalProtect client makes before signing in. This shows that the product is reachable,
+    not that it is vulnerable: the installed version isn't visible without signing in, so
+    compare it with the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update PAN-OS to 12.2.4-h5, 12.1.11-h1, 11.2.16-h4, 11.1.16-h8, 10.2.18-h16 or later;
+    the advisory also lists a hotfix for older maintenance releases. Until then use a
+    sign-in method other than SAML, or turn on the threat signatures it names.
+  reference:
+    - https://security.paloaltonetworks.com/CVE-2026-0342
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-0342
+  classification:
+    cwe-id: CWE-347
+  tags: cve,cve2026,paloalto,globalprotect,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/global-protect/prelogin.esp'
+      - '{{BaseURL}}/ssl-vpn/prelogin.esp'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['<prelogin-response>', '<saml-auth-method>']

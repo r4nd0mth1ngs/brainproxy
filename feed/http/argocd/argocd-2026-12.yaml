@@ -1,0 +1,42 @@
+id: bp-argocd-2026-12
+info:
+  name: "Argo CD older than the December 2026 security releases"
+  severity: high
+  confidence: medium
+  description: |
+    This Argo CD is missing fixes for two critical flaws (GHSA-43vj-mr2c-f2gw,
+    GHSA-32j2-vqvw-hj3m) that let anyone who can write to a deployed Git repository run
+    commands on the repo-server, which holds the credentials for every repository. Versions
+    before 3.4.15, 3.5.9 and 3.6.3 can also be crashed by one request without a login
+    (GHSA-w7rw-fg89-2cjf). The check reads /api/version. The check compares a version
+    number, so it can't see a fix added without changing the number, or a rule in front of
+    the server that blocks the attack.
+  remediation: |
+    Update to Argo CD 3.4.19, 3.5.13 or 3.6.7 or later. Argo CD 2.x and versions before 3.4
+    get no fixes for these.
+  reference:
+    - https://github.com/argoproj/argo-cd/security/advisories/GHSA-43vj-mr2c-f2gw
+    - https://github.com/argoproj/argo-cd/security/advisories/GHSA-32j2-vqvw-hj3m
+    - https://github.com/argoproj/argo-cd/security/advisories/GHSA-w7rw-fg89-2cjf
+  classification:
+    cwe-id: CWE-78
+  tags: cve,cve2026,argocd,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/version"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["^\\s*\\{\\s*\"Version\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)(?:\\+[0-9a-f]+(?:\\.dirty)?)?\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "Fixed in 3.4.19, 3.5.13 and 3.6.7"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "!contains(body, '\"Codename\"')"
+        - "compare_versions(ver, '>= 3.0.0, < 3.4.19') || compare_versions(ver, '>= 3.5.0, < 3.5.13') || compare_versions(ver, '>= 3.6.0, < 3.6.7')"

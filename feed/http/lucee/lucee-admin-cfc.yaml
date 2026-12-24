@@ -1,0 +1,36 @@
+id: bp-lucee-admin-cfc-cve-2026-157914
+info:
+  name: Lucee Admin.cfc missing authentication (CVE-2026-157914)
+  severity: critical
+  confidence: medium
+  description: >-
+    Lucee's Admin.cfc invoke method lets unauthenticated callers reach a scheduled task action
+    before the password is checked, leading to code execution. A hit means the error page for a
+    missing .cfm file names a Lucee version before 5.4.4.22, or 6.0.0.0 up to 6.0.1.0. Admin.cfc
+    is not requested, so it is wrong if access to it is blocked or the fix was applied without a
+    version change. Sites with a custom error page are not detected.
+  remediation: >-
+    Update to Lucee 5.4.4.22, 6.0.1.1 or later, and block public access to /lucee/Admin.cfc and
+    the administrator.
+  reference:
+    - https://www.vulncheck.com/advisories/lucee-before-5.4.4.22-and-6.0-before-6.0.1.1-unauthenticated-rce-via-admin-cfc-invoke
+    - https://cveawg.mitre.org/api/cve/CVE-2026-157914
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,lucee,rce,quick-check
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/{{randstr}}.cfm"
+    extractors:
+      - type: regex
+        name: version
+        group: 1
+        regex:
+          - '<td[^>]*class="label"[^>]*>Lucee (\d+\.\d+\.\d+\.\d+) Error \(missinginclude\)</td>'
+    matchers:
+      - type: dsl
+        dsl:
+          - >-
+            compare_versions(version, '< 5.4.4.22') ||
+            compare_versions(version, '>= 6.0.0.0, < 6.0.1.1')

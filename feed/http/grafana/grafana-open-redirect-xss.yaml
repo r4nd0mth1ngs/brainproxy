@@ -1,0 +1,41 @@
+id: bp-grafana-open-redirect-xss
+info:
+  name: "Grafana cross-site scripting through an open redirect (CVE-2025-4123)"
+  severity: high
+  confidence: medium
+  description: |
+    On this Grafana a link can load a frontend plugin from an attacker's site and run its
+    script as the person who opened it; with the Image Renderer plugin it also reads
+    internal addresses. No login is needed when anonymous access is on. CVE-2025-4123 is on
+    CISA's list of exploited flaws. The check reads /api/health. Builds marked +security-01,
+    which have the fix, aren't reported. The check compares a version number, so it can't
+    see a fix added without changing the number, or a rule in front of the server that
+    blocks the attack.
+  remediation: |
+    Update to a supported Grafana release. The first fixed versions were 10.4.19, 11.2.10,
+    11.3.7, 11.4.5, 11.5.5, 11.6.2 and 12.0.1.
+  reference:
+    - https://grafana.com/security/security-advisories/cve-2025-4123/
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-4123
+  classification:
+    cwe-id: CWE-79
+  tags: cve,cve2025,grafana,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/health"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2025-4123"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"database\"', '\"commit\"')"
+        - "compare_versions(ver, '>= 10.4.0, < 10.4.19') || compare_versions(ver, '>= 11.2.0, < 11.2.10') || compare_versions(ver, '>= 11.3.0, < 11.3.7') || compare_versions(ver, '>= 11.4.0, < 11.4.5') || compare_versions(ver, '>= 11.5.0, < 11.5.5') || compare_versions(ver, '>= 11.6.0, < 11.6.2') || compare_versions(ver, '>= 12.0.0, < 12.0.1')"

@@ -1,0 +1,41 @@
+id: bp-roundcube-virtuser-sqli
+info:
+  name: "Roundcube SQL injection before login (CVE-2026-48842)"
+  severity: high
+  confidence: medium
+  description: |
+    This Roundcube has an SQL injection in its virtuser_query plugin that works before
+    login. It is exploited, but only sites that switched that plugin on can be attacked, and
+    a request can't show whether it is on. The check reads the version number in the sign-in
+    page's script. The check compares a version number, so it can't see a fix added without
+    changing the number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update to Roundcube 1.6.16 or 1.7.1 or later, or remove virtuser_query from the plugins
+    setting. If it was on, change the database password and end all sessions.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-48842
+  classification:
+    cwe-id: CWE-89
+  tags: cve,cve2026,roundcube,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+    - "{{BaseURL}}/roundcube/"
+    - "{{BaseURL}}/webmail/"
+  stop-at-first-match: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"rcversion\"\\s*:\\s*(1\\d{4})\\b"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-48842"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, 'rcmail')"
+        - "compare_versions(ver, '>= 10600, < 10616') || compare_versions(ver, '>= 10700, < 10701')"

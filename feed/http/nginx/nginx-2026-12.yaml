@@ -1,0 +1,42 @@
+id: bp-nginx-2026-12
+info:
+  name: "nginx older than the December 2026 security releases"
+  severity: high
+  confidence: medium
+  description: |
+    This nginx is older than the releases that fix the December 2026 batch: CVE-2026-137663,
+    CVE-2026-141128, CVE-2026-141132, CVE-2026-141133, CVE-2026-141135 and CVE-2026-141138.
+    Each is in one module or needs a certain configuration, which a request can't show, so
+    check yours against nginx's advisory. The version comes from a response header. Packages
+    that name a distribution there (Debian, Ubuntu, Red Hat and others) are left out,
+    because those get fixes without a new version number; other rebuilt packages can still
+    be reported wrongly.
+  remediation: |
+    Update to nginx 1.30.9 (stable) or 1.31.11 (mainline) or later and restart it. Set
+    server_tokens off so the version isn't sent.
+  reference:
+    - https://nginx.org/en/security_advisories.html
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-137663
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-141133
+  classification:
+    cwe-id: CWE-1395
+  tags: cve,cve2026,nginx,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  extractors:
+    - type: regex
+      name: line
+      internal: true
+      part: header
+      group: 1
+      regex: ["(?im)^([^\\r\\n]*(?:^|[^\\w-])nginx/\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}\\b[^\\r\\n]*)"]
+    - type: dsl
+      name: ver
+      dsl:
+        - "replace_regex(line, '(?i)^(?:.*(?:\\\\([^()]{0,60}\\\\b(?:Debian|Ubuntu|Raspbian|Red ?Hat|RHEL|CentOS|Fedora|Rocky|Alma(?:Linux)?|Oracle|SUSE|openSUSE|SLES|Amazon|Gentoo|Mageia|Mint|FreeBSD|OpenBSD|NetBSD)\\\\b[^()]{0,60}\\\\)|nginx/\\\\d{1,6}\\\\.\\\\d{1,6}\\\\.\\\\d{1,6}[-+~][\\\\w.+~-]{0,60}?(?:ubuntu|deb|el\\\\d|fc\\\\d|mga|suse|alpine|amzn)).*|.*?(?:^|[^\\\\w-])nginx/(\\\\d{1,6}\\\\.\\\\d{1,6}\\\\.\\\\d{1,6})\\\\b.*)$', '${1}')"
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-137663, CVE-2026-141133 and others in the December 2026 batch"
+      dsl: ["compare_versions(ver, '>= 0.8.21, < 1.30.9') || compare_versions(ver, '>= 1.31.0, < 1.31.11')"]

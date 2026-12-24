@@ -1,0 +1,33 @@
+id: bp-barracuda-esg-exposure
+info:
+  name: "Barracuda Email Security Gateway management is reachable (CVE-2026-116606, CVE-2026-151754 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the web interface of a Barracuda Email Security Gateway. CVE-2026-116606
+    lets an unauthenticated attacker replace its configuration and CVE-2026-151754 lets one
+    run commands. Both are exploited in the wild. This shows that the product is reachable,
+    not that it is vulnerable: the installed version isn't visible without signing in, so
+    compare it with the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Check that the firmware is 9.4.0.033 or later, take the web interface off untrusted
+    networks, and look for signs of compromise.
+  reference:
+    - https://trust.barracuda.com/security/pre-authentication-authorization-bypass-command-injection
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-116606
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-151754
+  classification:
+    cwe-id: CWE-288
+  tags: cve,cve2026,barracuda,esg,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/cgi-mod/index.cgi'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['Barracuda Email Security Gateway']

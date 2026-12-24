@@ -1,0 +1,49 @@
+id: bp-roller-ognl-rce
+info:
+  name: "Apache Roller remote code execution (CVE-2026-129448, CVE-2026-134176)"
+  severity: critical
+  confidence: medium
+  description: |
+    Anyone who can reach this Apache Roller can run commands on its server: it evaluates
+    part of a request as an OGNL expression. CVE-2026-129448 (4.0.0 to 6.1.4) is exploited
+    and on CISA's list; CVE-2026-134176 is a second way in through the installer page of
+    6.1.6 and 6.1.7. The check reads the version at the foot of the sign-in page. The check
+    compares a version number, so it can't see a fix added without changing the number, or a
+    rule in front of the server that blocks the attack.
+  remediation: |
+    Update to Apache Roller 6.1.8 or later. Look for signs of compromise and change the
+    database and administrator passwords.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-129448
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-134176
+    - https://lists.apache.org/thread/bmn7h4svvp7vpnx5x2ttj1prbpb9jqos
+  classification:
+    cwe-id: CWE-917
+  tags: cve,cve2026,roller,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/roller/roller-ui/login.rol"
+    - "{{BaseURL}}/roller-ui/login.rol"
+  host-redirects: true
+  stop-at-first-match: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["Apache Roller Weblogger</a>\\s*Version\\s*(\\d+\\.\\d+\\.\\d+)"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-129448"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 4.0.0, < 6.1.5')"
+    - type: dsl
+      name: "CVE-2026-134176"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 6.1.6, < 6.1.8')"

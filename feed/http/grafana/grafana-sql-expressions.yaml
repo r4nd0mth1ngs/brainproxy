@@ -1,0 +1,41 @@
+id: bp-grafana-sql-expressions-rce
+info:
+  name: "Grafana SQL expressions memory corruption (CVE-2026-142621)"
+  severity: critical
+  confidence: medium
+  description: |
+    On this Grafana anyone with the Viewer role, or any visitor when anonymous access is on,
+    can crash the server and possibly run code on it with a crafted SQL expression. SQL
+    expressions are on by default from 13.1.0, so only 13.1 and later are reported; 12.x and
+    13.0 are affected only when the sqlExpressions toggle was switched on. The check reads
+    /api/health, not whether anonymous access is on. The check compares a version number, so
+    it can't see a fix added without changing the number, or a rule in front of the server
+    that blocks the attack.
+  remediation: |
+    Update to Grafana 13.1.13, 13.2.9, 13.3.4 or 13.4.1 or later (12.4.18 and 13.0.16 for
+    older branches), or switch the sqlExpressions feature toggle off.
+  reference:
+    - https://grafana.com/security/security-advisories/cve-2026-142621
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-142621
+  classification:
+    cwe-id: CWE-362
+  tags: cve,cve2026,grafana,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/health"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-142621"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"database\"', '\"commit\"')"
+        - "compare_versions(ver, '>= 13.1.0, < 13.1.13') || compare_versions(ver, '>= 13.2.0, < 13.2.9') || compare_versions(ver, '>= 13.3.0, < 13.3.4') || compare_versions(ver, '>= 13.4.0, < 13.4.1')"

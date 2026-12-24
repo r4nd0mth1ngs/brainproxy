@@ -1,0 +1,42 @@
+id: bp-exchange-december-2026
+info:
+  name: "Exchange Server build without the December 2026 update (CVE-2026-118158, CVE-2026-132575)"
+  severity: critical
+  confidence: medium
+  description: |
+    Outlook on the web names its build in a response header, and that build of Exchange
+    Server Subscription Edition is older than the December 2026 security update. The update
+    fixes CVE-2026-118158 and CVE-2026-132575, which let an unauthenticated attacker run
+    code on the server; Microsoft doesn't report them as exploited. The version is read from
+    a page anyone can open; nothing exploits the flaw. A build with the fix backported, or a
+    site protected by a firewall rule instead of the update, is reported too. Exchange 2016
+    and 2019 no longer get public updates and are covered by
+    bp-exchange-owa-cve-2026-145693.
+  remediation: |
+    Install the December 2026 security update: build 15.2.2562.58 for Subscription Edition
+    RTM, 15.2.2956.6 for CU1. It doesn't fix CVE-2026-145693, which needs Microsoft's
+    mitigation.
+  reference:
+    - https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-118158
+    - https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-132575
+    - https://learn.microsoft.com/en-us/exchange/new-features/build-numbers-and-release-dates
+  classification:
+    cwe-id: CWE-416
+  tags: cve,cve2026,microsoft,exchange,version,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/owa/'
+    extractors:
+      - type: regex
+        name: ver
+        part: header
+        group: 1
+        regex: ['(?i)x-owa-version:\s*(15\.\d{1,2}\.\d{1,5}\.\d{1,5})']
+    matchers-condition: and
+    matchers:
+      - type: dsl
+        condition: or
+        dsl:
+          - "compare_versions(ver, '>= 15.2.2562.0, < 15.2.2562.58')"
+          - "compare_versions(ver, '>= 15.2.2956.0, < 15.2.2956.6')"

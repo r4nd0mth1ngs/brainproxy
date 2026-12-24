@@ -1,0 +1,39 @@
+id: bp-virtuemart-file-inclusion
+info:
+  name: "VirtueMart remote code execution (CVE-2026-133335)"
+  severity: critical
+  confidence: medium
+  description: |
+    Anyone can make this VirtueMart shop for Joomla include files from the server, which
+    leads to code running. The check reads the version from the manifest of VirtueMart's
+    cart module, which is installed with the shop; a shop whose modules weren't updated with
+    it can be reported wrongly. The check compares a version number, so it can't see a fix
+    added without changing the number, or a rule in front of the server that blocks the
+    attack.
+  remediation: |
+    Update VirtueMart and its modules to 4.8.8 or later. Then check for administrators and
+    PHP files you don't know.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-133335
+  classification:
+    cwe-id: CWE-98
+  tags: cve,cve2026,joomla,virtuemart,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/modules/mod_virtuemart_cart/mod_virtuemart_cart.xml"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["<version>\\s*(\\d+\\.\\d+\\.\\d+)"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-133335"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, 'mod_virtuemart_cart')"
+        - "compare_versions(ver, '>= 4.0.0, < 4.8.8')"

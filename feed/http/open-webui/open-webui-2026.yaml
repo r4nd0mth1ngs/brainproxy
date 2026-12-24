@@ -1,0 +1,54 @@
+id: bp-open-webui-2026
+info:
+  name: "Open WebUI account takeover through a link or website (CVE-2026-154786, CVE-2026-109286)"
+  severity: high
+  confidence: medium
+  description: |
+    On this Open WebUI a page or link an attacker controls can take over the account of a
+    signed-in user who opens it: CVE-2026-109286 (before 0.11.4), CVE-2026-154691 (before
+    0.12.4) or CVE-2026-154786 (0.13.0 to 0.13.4, when tool servers are on). An
+    administrator's account can run code on the server. The check reads /api/config. The
+    check compares a version number, so it can't see a fix added without changing the
+    number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update to Open WebUI 0.13.5 or later.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-154786
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-109286
+    - https://github.com/open-webui/open-webui/security/advisories
+  classification:
+    cwe-id: CWE-346
+  tags: cve,cve2026,open-webui,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/config"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-109286"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"default_locale\"', '\"features\"', '\"oauth\"')"
+        - "compare_versions(ver, '>= 0.7.0, < 0.11.4')"
+    - type: dsl
+      name: "CVE-2026-154691"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"default_locale\"', '\"features\"', '\"oauth\"')"
+        - "compare_versions(ver, '>= 0.11.4, < 0.12.4')"
+    - type: dsl
+      name: "CVE-2026-154786"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"default_locale\"', '\"features\"', '\"oauth\"')"
+        - "compare_versions(ver, '>= 0.13.0, < 0.13.5')"

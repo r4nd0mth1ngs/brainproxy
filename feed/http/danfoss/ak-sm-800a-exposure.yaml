@@ -1,0 +1,34 @@
+id: bp-danfoss-ak-sm-800a-exposure
+info:
+  name: "Danfoss AK-SM 800A controller is reachable (CVE-2025-41450, CVE-2023-25915 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the StoreView interface of a Danfoss AK-SM 800A, which controls
+    refrigeration in shops. Before 4.2 its sign-in can be bypassed (CVE-2025-41450), and
+    before 3.3 CVE-2023-25914 and CVE-2023-25915 give access to files and commands. All
+    three are exploited in the wild. This shows that the product is reachable, not that it
+    is vulnerable: the installed version isn't visible without signing in, so compare it
+    with the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update the controller to 4.2 or later and take it off the internet.
+  reference:
+    - https://www.danfoss.com/en/service-and-support/coordinated-vulnerability-disclosure/danfoss-security-advisories/dsa-2025-03-01/
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-41450
+    - https://nvd.nist.gov/vuln/detail/CVE-2023-25915
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2025,danfoss,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/'
+    host-redirects: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['StoreView', 'AK-SM 800A']

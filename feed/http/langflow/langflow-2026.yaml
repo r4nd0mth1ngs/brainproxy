@@ -1,0 +1,42 @@
+id: bp-langflow-2026
+info:
+  name: "Langflow without a critical 2026 fix"
+  severity: critical
+  confidence: medium
+  description: |
+    This Langflow is older than 1.13.0 and has flaws that let an attacker get past its login
+    or run commands: CVE-2026-93680 (authentication), CVE-2026-93674 (command injection),
+    CVE-2026-8505 (flows run through a webhook without a key) or CVE-2026-105740 (exploited;
+    needs any account, and accounts aren't needed when auto-login is on). The check reads
+    /api/v1/version. The check compares a version number, so it can't see a fix added
+    without changing the number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update to Langflow 1.13.0 or later, set LANGFLOW_AUTO_LOGIN=False, and rotate the
+    credentials stored in its global variables.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-93680
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-93674
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-105740
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-8505
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2026,langflow,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/v1/version"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-93680 and earlier"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"package\":\"Langflow') || contains(body, '\"package\": \"Langflow')"
+        - "compare_versions(ver, '>= 1.0.0, <= 1.12.8')"

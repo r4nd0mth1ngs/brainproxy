@@ -1,0 +1,31 @@
+id: bp-sap-abap-exposure
+info:
+  name: "SAP NetWeaver AS ABAP is reachable (CVE-2026-120017 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is served by SAP NetWeaver AS ABAP or ABAP Platform. CVE-2026-120017 lets an
+    unauthenticated attacker sign in as any user where SAML 2.0 is set up in an affected
+    way, and is exploited in the wild. This shows that the product is reachable, not that it
+    is vulnerable: the installed version isn't visible without signing in, so compare it
+    with the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Apply SAP security note 3849308 and check the SAML 2.0 configuration it describes.
+  reference:
+    - https://me.sap.com/notes/3849308
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-120017
+  classification:
+    cwe-id: CWE-347
+  tags: cve,cve2026,sap,netweaver,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/sap/public/ping'
+      - '{{BaseURL}}/'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: regex
+        part: header
+        condition: and
+        regex: ['(?im)^(?:sap-server:\s{0,3}true|server:\s{0,3}SAP NetWeaver Application Server)']

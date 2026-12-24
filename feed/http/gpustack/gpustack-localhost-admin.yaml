@@ -1,0 +1,47 @@
+id: bp-gpustack-localhost-admin
+info:
+  name: "GPUStack administrator access without a login (CVE-2026-102895)"
+  severity: critical
+  confidence: medium
+  description: |
+    This GPUStack treats requests that seem to come from the same machine as its
+    administrator, and a remote request can be made to look like one. It is exploited and on
+    CISA's list. Versions before 2.2.2 also accept unsigned SAML responses when SAML sign-in
+    is used (CVE-2026-102894). The check reads /version. The check compares a version
+    number, so it can't see a fix added without changing the number, or a rule in front of
+    the server that blocks the attack.
+  remediation: |
+    Update to GPUStack 2.2.2 or later. Then change the administrator password, revoke API
+    keys and check the workers for containers you didn't start.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-102895
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-102894
+  classification:
+    cwe-id: CWE-290
+  tags: cve,cve2026,gpustack,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/version"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"version\"\\s*:\\s*\"v?(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-102895"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"git_commit\"')"
+        - "compare_versions(ver, '>= 0.0.1, < 2.2.0')"
+    - type: dsl
+      name: "CVE-2026-102894 (only with SAML sign-in)"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"git_commit\"')"
+        - "compare_versions(ver, '>= 2.2.0, < 2.2.2')"

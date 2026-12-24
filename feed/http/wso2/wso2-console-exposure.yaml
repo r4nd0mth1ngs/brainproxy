@@ -1,0 +1,34 @@
+id: bp-wso2-console-exposure
+info:
+  name: "WSO2 management console is reachable (CVE-2026-5430 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the management console of a WSO2 product. CVE-2026-5430 makes API Manager
+    and the products built on it accept tokens signed with an algorithm that isn't allowed,
+    which can give an attacker administrator access. It is exploited in the wild. Other WSO2
+    products show the same page. This shows that the product is reachable, not that it is
+    vulnerable: the installed version isn't visible without signing in, so compare it with
+    the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Apply the WSO2 update level from advisory WSO2-2026-5328 (for API Manager 4.6.0.21,
+    4.5.0.57, 4.4.0.72, 4.3.0.108, 4.2.0.197 or 4.1.0.257), and keep the console off
+    untrusted networks.
+  reference:
+    - https://security.docs.wso2.com/en/latest/security-announcements/security-advisories/2026/WSO2-2026-5328/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-5430
+  classification:
+    cwe-id: CWE-347
+  tags: cve,cve2026,wso2,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/carbon/admin/login.jsp'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['<title>WSO2 Management Console</title>']

@@ -1,0 +1,323 @@
+id: bp-wordpress-plugins-critical-2026
+info:
+  name: "WordPress plugin with a critical flaw from late 2026"
+  severity: critical
+  confidence: medium
+  description: |
+    This site uses a WordPress plugin in a version with a flaw that needs no account and is
+    rated 9.0 or higher: running code, uploading files or becoming an administrator. The
+    finding names the plugin, the CVE and the fixed version. The check opens the front page
+    once, sees which of these plugins it loads files from, and reads the readme.txt of those
+    only. A plugin that adds nothing to the front page is missed, and a host that patched a
+    plugin without updating it is reported wrongly. Covered: visualcomposer
+    (CVE-2026-12227), w3-total-cache (CVE-2026-18051), broken-link-checker (CVE-2026-18937),
+    the-events-calendar (CVE-2026-78006), ultimate-addons-for-contact-form-7
+    (CVE-2026-82901), learnpress (CVE-2026-104736), my-calendar (CVE-2026-104798),
+    suretriggers (CVE-2026-110372), woo-product-filter (CVE-2026-112866),
+    wedevs-project-manager (CVE-2026-116512), latepoint (CVE-2026-118066), firebox
+    (CVE-2026-142640), kirki (CVE-2026-8206), wp-user-frontend (CVE-2026-135648),
+    activitypub (CVE-2026-131965), contact-form-entries (CVE-2026-115867), simple-membership
+    (CVE-2026-133951), wp-file-upload (CVE-2026-134173), mailoptin (CVE-2026-109515),
+    tenweb-speed-optimizer (CVE-2026-108587), extensions-for-cf7 (CVE-2026-94589), s2member
+    (CVE-2026-86596), wp-event-aggregator (CVE-2026-141455), essential-widgets
+    (CVE-2026-142685), uncanny-learndash-toolkit (CVE-2026-119096), acf-extended
+    (CVE-2026-94267).
+  remediation: |
+    Update the plugin to the version the finding names, or to a newer one, or remove it.
+    Then check for administrators, plugins and PHP files you don't know.
+  reference:
+    - https://www.wordfence.com/threat-intel/vulnerabilities
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-12227
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-18051
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-18937
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-78006
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-82901
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-104736
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-104798
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-110372
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-112866
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-116512
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-118066
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-142640
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-8206
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-135648
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-131965
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-115867
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-133951
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-134173
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-109515
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-108587
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-94589
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-86596
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-141455
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-142685
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-119096
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-94267
+  classification:
+    cwe-id: CWE-1395
+  tags: cve,cve2026,wordpress,wp-plugin,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  host-redirects: true
+  extractors:
+    - {type: regex, name: p0, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(visualcomposer)\\\\?/"]}
+    - {type: regex, name: p1, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(w3-total-cache)\\\\?/"]}
+    - {type: regex, name: p2, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(broken-link-checker)\\\\?/"]}
+    - {type: regex, name: p3, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(the-events-calendar)\\\\?/"]}
+    - {type: regex, name: p4, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(ultimate-addons-for-contact-form-7)\\\\?/"]}
+    - {type: regex, name: p5, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(learnpress)\\\\?/"]}
+    - {type: regex, name: p6, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(my-calendar)\\\\?/"]}
+    - {type: regex, name: p7, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(suretriggers)\\\\?/"]}
+    - {type: regex, name: p8, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(woo-product-filter)\\\\?/"]}
+    - {type: regex, name: p9, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(wedevs-project-manager)\\\\?/"]}
+    - {type: regex, name: p10, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(latepoint)\\\\?/"]}
+    - {type: regex, name: p11, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(firebox)\\\\?/"]}
+    - {type: regex, name: p12, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(kirki)\\\\?/"]}
+    - {type: regex, name: p13, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(wp-user-frontend)\\\\?/"]}
+    - {type: regex, name: p14, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(activitypub)\\\\?/"]}
+    - {type: regex, name: p15, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(contact-form-entries)\\\\?/"]}
+    - {type: regex, name: p16, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(simple-membership)\\\\?/"]}
+    - {type: regex, name: p17, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(wp-file-upload)\\\\?/"]}
+    - {type: regex, name: p18, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(mailoptin)\\\\?/"]}
+    - {type: regex, name: p19, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(tenweb-speed-optimizer)\\\\?/"]}
+    - {type: regex, name: p20, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(extensions-for-cf7)\\\\?/"]}
+    - {type: regex, name: p21, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(s2member)\\\\?/"]}
+    - {type: regex, name: p22, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(wp-event-aggregator)\\\\?/"]}
+    - {type: regex, name: p23, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(essential-widgets)\\\\?/"]}
+    - {type: regex, name: p24, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(uncanny-learndash-toolkit)\\\\?/"]}
+    - {type: regex, name: p25, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(acf-extended)\\\\?/"]}
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p0}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "visualcomposer (CVE-2026-12227: file inclusion; fixed in 45.16.1)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 45.16.0')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p1}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "w3-total-cache (CVE-2026-18051: file write; fixed in 2.10.5)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, < 2.10.5')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p2}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "broken-link-checker (CVE-2026-18937: code execution; fixed in 2.4.12)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, < 2.4.12')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p3}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "the-events-calendar (CVE-2026-78006: code execution; fixed in 6.17.4.1)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 6.17.4')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p4}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "ultimate-addons-for-contact-form-7 (CVE-2026-82901: file upload; fixed in 3.5.51)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.5.50')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p5}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "learnpress (CVE-2026-104736: object injection; fixed in 4.4.11)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.4.10')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p6}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "my-calendar (CVE-2026-104798: account takeover; fixed in the newest release of its branch)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.4.24') || compare_versions(ver, '>= 3.5, <= 3.5.21') || compare_versions(ver, '>= 3.6, <= 3.6.17') || compare_versions(ver, '>= 3.7, <= 3.7.17') || compare_versions(ver, '>= 3.8, <= 3.8.7')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p7}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "suretriggers (CVE-2026-110372: administrator access; fixed in 1.1.41)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.1.40')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p8}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "woo-product-filter (CVE-2026-112866: SQL injection; fixed in 3.4.7)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.4.6')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p9}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "wedevs-project-manager (CVE-2026-116512: code execution; fixed in 4.1.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.1.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p10}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "latepoint (CVE-2026-118066: account takeover; fixed in 5.7.7)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 5.7.6')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p11}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "firebox (CVE-2026-142640: account takeover; fixed in 3.1.18)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.1.17')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p12}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "kirki (CVE-2026-8206: account takeover; fixed in 6.0.7)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 6.0.0, <= 6.0.6')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p13}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "wp-user-frontend (CVE-2026-135648: account takeover; fixed in 4.3.16)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.3.15')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p14}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "activitypub (CVE-2026-131965: PHP file upload; fixed in 9.4.4)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 8.0.0, < 9.4.4')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p15}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "contact-form-entries (CVE-2026-115867: file upload; fixed in 1.5.6)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.5.5')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p16}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "simple-membership (CVE-2026-133951: administrator access; fixed in 4.9.0)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.8.9')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p17}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "wp-file-upload (CVE-2026-134173: file deletion; fixed in 5.3.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 5.3.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p18}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "mailoptin (CVE-2026-109515: administrator access; fixed in 1.2.78.7)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.2.78.6')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p19}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "tenweb-speed-optimizer (CVE-2026-108587: file upload; fixed in 2.34.11)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 2.34.10')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p20}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "extensions-for-cf7 (CVE-2026-94589: file upload; fixed in 3.4.6)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.4.5')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p21}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "s2member (CVE-2026-86596: code execution; fixed in 261001)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 260927')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p22}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "wp-event-aggregator (CVE-2026-141455: code execution; fixed in 1.9.6)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.9.5')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p23}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "essential-widgets (CVE-2026-142685: account takeover; fixed in 3.2.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.2.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p24}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "uncanny-learndash-toolkit (CVE-2026-119096: login bypass; fixed in 3.8.3)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.8.2')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p25}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "acf-extended (CVE-2026-94267: changing any post; fixed in 0.9.2.8)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, < 0.9.2.8')"]

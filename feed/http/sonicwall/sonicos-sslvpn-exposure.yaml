@@ -1,0 +1,38 @@
+id: bp-sonicos-sslvpn-exposure
+info:
+  name: "SonicWall SSL VPN is on (CVE-2026-19868 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The firewall says its SSL VPN service is on. CVE-2026-19868 lets a user get past SAML
+    sign-in, and the second factor it enforces, on SonicOS up to 7.3.3-7015 and 8.2.2-8015.
+    It is exploited in the wild. Only firewalls that use SAML for the VPN are affected. This
+    shows that the product is reachable, not that it is vulnerable: the installed version
+    isn't visible without signing in, so compare it with the fixed releases on the
+    appliance. The check only opens public pages.
+  remediation: |
+    Update SonicOS to a release after 7.3.3-7015 or 8.2.2-8015 as SonicWall's advisory
+    SNWLID-2026-0014 describes, then reset the passwords of local VPN accounts.
+  reference:
+    - https://psirt.global.sonicwall.com/vuln-detail/SNWLID-2026-0014
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-19868
+  classification:
+    cwe-id: CWE-308
+  tags: cve,cve2026,sonicwall,sonicos,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/api/sonicos/is-sslvpn-enabled'
+    headers:
+      Accept: 'application/json'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: regex
+        part: header
+        condition: and
+        regex: ['(?im)^server:\s{0,3}sonicwall']
+      - type: regex
+        part: body
+        condition: and
+        regex: ['"enabled"\s{0,3}:\s{0,3}true']

@@ -1,0 +1,50 @@
+id: bp-tomcat-2026-12
+info:
+  name: "Apache Tomcat older than the December 2026 security releases"
+  severity: high
+  confidence: medium
+  description: |
+    This Tomcat is older than the releases of November and December 2026. They fix
+    CVE-2026-118028 (rewrite rules that should refuse or redirect a request let it carry
+    on), CVE-2026-137918 and CVE-2026-137115 (memory and connection leaks a client can
+    cause) and CVE-2026-133325 (cluster traffic secured with TLS-PSK accepts unknown nodes).
+    Most depend on a feature being in use: RewriteValve, HTTP/2, asynchronous servlets or
+    clustering. The check asks for one page that doesn't exist and reads the version on
+    Tomcat's error page. The check compares a version number, so it can't see a fix added
+    without changing the number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update to Tomcat 9.0.125, 10.1.63, 11.0.30 or later. Tomcat 8.5 and 10.0 get no fixes.
+    Set showServerInfo="false" on the ErrorReportValve so error pages don't name the
+    version.
+  reference:
+    - https://tomcat.apache.org/security-11.html
+    - https://tomcat.apache.org/security-10.html
+    - https://tomcat.apache.org/security-9.html
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-118028
+  classification:
+    cwe-id: CWE-1395
+  tags: cve,cve2026,tomcat,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/{{randstr}}.jsp"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["<h3>Apache Tomcat/(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})</h3>"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-118028 rewrite rules do not stop the request"
+      condition: and
+      dsl:
+        - "status_code == 404"
+        - "compare_versions(ver, '>= 9.0.87, < 9.0.124') || compare_versions(ver, '>= 10.1.20, < 10.1.62') || compare_versions(ver, '>= 11.0.0, < 11.0.29')"
+    - type: dsl
+      name: "CVE-2026-137918, CVE-2026-137115, CVE-2026-133325"
+      condition: and
+      dsl:
+        - "status_code == 404"
+        - "compare_versions(ver, '>= 9.0.124, < 9.0.125') || compare_versions(ver, '>= 10.1.62, < 10.1.63') || compare_versions(ver, '>= 11.0.29, < 11.0.30')"

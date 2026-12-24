@@ -586,6 +586,8 @@ fn feed_php_checks_list_known_vulnerabilities() {
     );
     assert!(scan("Server", "Apache/2.4.41 (Unix) PHP/8.3.0").1.iter().any(|c| c == "CVE-2024-2756"));
     assert!(!scan("X-Powered-By", "PHP/8.1.2").1.iter().any(|c| c == "CVE-2024-2756"));
+    // Fixed in the December 2026 releases.
+    assert!(scan("X-Powered-By", "PHP/8.5.13").0 > 0);
     // PHP2Shell is reported by rule 100001, not here.
     assert!(!scan("X-Powered-By", "PHP/8.2.34").1.iter().any(|c| c.starts_with("CVE-2026-10961")));
     // A distribution package (a suffix after the version, or a distribution's name in a comment
@@ -597,7 +599,7 @@ fn feed_php_checks_list_known_vulnerabilities() {
     }
     // Fixed or unreleased versions, versions without a patch number, and other products.
     for (h, v) in [
-        ("X-Powered-By", "PHP/8.5.12"),
+        ("X-Powered-By", "PHP/8.5.14"),
         ("X-Powered-By", "PHP/9.0.0"),
         ("X-Powered-By", "PHP/8.2"),
         ("Server", "Foo-PHP/7.4.33"),

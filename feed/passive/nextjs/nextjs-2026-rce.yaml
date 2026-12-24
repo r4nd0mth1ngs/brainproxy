@@ -1,0 +1,31 @@
+id: bp-nextjs-2026-rce-passive
+info:
+  name: "Next.js with a remote code execution flaw (GHSA-2464-fhr4-w9xw and others)"
+  severity: critical
+  confidence: medium
+  description: |
+    A script this site served names a Next.js version that lets anyone run code on the
+    server through the image optimiser (GHSA-2464-fhr4-w9xw) or, on 16.x, through cached
+    functions (GHSA-673q-mjm6-r5xr). Sites that Vercel hosts, that are exported as static
+    files or that switched image optimisation off may not be exposed. The check reads the
+    version Next.js puts in window.next in scripts the browser already loaded. The check
+    compares a version number, so it can't see a fix added without changing the number, or a
+    rule in front of the server that blocks the attack.
+  remediation: |
+    Update to Next.js 15.5.31 or 16.5.2 or later (15.5.28 and 16.4.1 are the first versions
+    with these fixes) and deploy again. Next.js 14 and older get no fixes. Rotate the
+    secrets in the server's environment.
+  reference:
+    - https://github.com/vercel/next.js/security/advisories/GHSA-2464-fhr4-w9xw
+    - https://github.com/vercel/next.js/security/advisories/GHSA-673q-mjm6-r5xr
+  classification:
+    cwe-id: CWE-94
+  tags: cve,cve2026,nextjs,passive
+scope: passive
+http:
+- extractors:
+    - {type: regex, name: ver, group: 1, regex: ["window\\.next\\s*=\\s*\\{\\s*version\\s*:\\s*[\"'](\\d+\\.\\d+\\.\\d+)[\"']"]}
+  matchers:
+    - type: dsl
+      name: "GHSA-2464-fhr4-w9xw"
+      dsl: ["compare_versions(ver, '>= 10.0.0, < 15.5.28') || compare_versions(ver, '>= 16.0.0, < 16.4.1')"]

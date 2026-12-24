@@ -1,0 +1,220 @@
+id: bp-wordpress-plugins-conditional-2026
+info:
+  name: "WordPress plugin with a serious flaw from late 2026"
+  severity: high
+  confidence: medium
+  description: |
+    This site uses a WordPress plugin in a version with a flaw that needs no account and is
+    rated 8.0 or higher, but that needs a certain setup or gives less than control of the
+    site. The finding names the plugin, the CVE, what it allows and the fixed version. The
+    check opens the front page once, sees which of these plugins it loads files from, and
+    reads the readme.txt of those only. A plugin that adds nothing to the front page is
+    missed, and a host that patched a plugin without updating it is reported wrongly.
+    Covered: wp-data-access (CVE-2026-118267), contact-form-7 (CVE-2026-114432),
+    litespeed-cache (CVE-2026-93389), theme-my-login (CVE-2026-89079),
+    bookly-responsive-appointment-booking-tool (CVE-2026-93399),
+    miniorange-2-factor-authentication (CVE-2026-77770), storeengine (CVE-2026-145179),
+    wp-user-avatar (CVE-2026-131840), beaver-builder-lite-version (CVE-2026-92084),
+    blocksy-companion (CVE-2026-107645), click-to-chat-for-whatsapp (CVE-2026-92097),
+    customer-reviews-woocommerce (CVE-2026-89055), prime-mover (CVE-2026-115806),
+    woocommerce-product-addon (CVE-2026-104801), popup-builder (CVE-2026-89270),
+    learning-management-system (CVE-2026-124990), jupiterx-core (CVE-2026-106013).
+  remediation: |
+    Update the plugin to the version the finding names, or to a newer one, or remove it.
+  reference:
+    - https://www.wordfence.com/threat-intel/vulnerabilities
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-118267
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-114432
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-93389
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-89079
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-93399
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-77770
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-145179
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-131840
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-92084
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-107645
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-92097
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-89055
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-115806
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-104801
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-89270
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-124990
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-106013
+  classification:
+    cwe-id: CWE-1395
+  tags: cve,cve2026,wordpress,wp-plugin,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  host-redirects: true
+  extractors:
+    - {type: regex, name: p0, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(wp-data-access)\\\\?/"]}
+    - {type: regex, name: p1, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(contact-form-7)\\\\?/"]}
+    - {type: regex, name: p2, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(litespeed-cache)\\\\?/"]}
+    - {type: regex, name: p3, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(theme-my-login)\\\\?/"]}
+    - {type: regex, name: p4, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(bookly-responsive-appointment-booking-tool)\\\\?/"]}
+    - {type: regex, name: p5, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(miniorange-2-factor-authentication)\\\\?/"]}
+    - {type: regex, name: p6, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(storeengine)\\\\?/"]}
+    - {type: regex, name: p7, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(wp-user-avatar)\\\\?/"]}
+    - {type: regex, name: p8, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(beaver-builder-lite-version)\\\\?/"]}
+    - {type: regex, name: p9, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(blocksy-companion)\\\\?/"]}
+    - {type: regex, name: p10, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(click-to-chat-for-whatsapp)\\\\?/"]}
+    - {type: regex, name: p11, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(customer-reviews-woocommerce)\\\\?/"]}
+    - {type: regex, name: p12, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(prime-mover)\\\\?/"]}
+    - {type: regex, name: p13, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(woocommerce-product-addon)\\\\?/"]}
+    - {type: regex, name: p14, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(popup-builder)\\\\?/"]}
+    - {type: regex, name: p15, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(learning-management-system)\\\\?/"]}
+    - {type: regex, name: p16, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(jupiterx-core)\\\\?/"]}
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p0}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "wp-data-access (CVE-2026-118267: administrator access; fixed in 5.5.90)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 5.5.89')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p1}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "contact-form-7 (CVE-2026-114432: file upload; runs code only on some server setups; fixed in 6.2.4)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 6.2, < 6.2.4')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p2}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "litespeed-cache (CVE-2026-93389: customer data disclosure, with WooCommerce; fixed in 7.9.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 7.9.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p3}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "theme-my-login (CVE-2026-89079: account takeover, on multisite; fixed in 7.2.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 7.2.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p4}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "bookly-responsive-appointment-booking-tool (CVE-2026-93399: access to other customers' bookings; fixed in 28.3)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 28.2')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p5}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "miniorange-2-factor-authentication (CVE-2026-77770: deletion of site options; fixed in 6.3.1)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 5.3.24, < 6.3.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p6}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "storeengine (CVE-2026-145179: webhook secrets disclosure; fixed in 2.7.1)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, < 2.7.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p7}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "wp-user-avatar (CVE-2026-131840: authorization bypass (ProfilePress); fixed in 4.18.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.18.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p8}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "beaver-builder-lite-version (CVE-2026-92084: shortcode execution; fixed in 2.11.0.6)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 2.11.0.5')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p9}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "blocksy-companion (CVE-2026-107645: higher role at registration, with Dokan; fixed in 2.1.59)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 2.1.58')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p10}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "click-to-chat-for-whatsapp (CVE-2026-92097: shortcode execution; fixed in 4.45)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.44')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p11}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "customer-reviews-woocommerce (CVE-2026-89055: deletion of attachments; fixed in 5.121.0)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 5.120.0')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p12}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "prime-mover (CVE-2026-115806: object injection during a migration; fixed in 2.2.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 2.2.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p13}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "woocommerce-product-addon (CVE-2026-104801: file deletion (PPOM); fixed in 34.0.11)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 34.0.10')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p14}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "popup-builder (CVE-2026-89270: authorization bypass; fixed in 4.4.6)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.4.5')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p15}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "learning-management-system (CVE-2026-124990: object injection (Masteriyo LMS); fixed in 3.5.2)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 3.5.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p16}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "jupiterx-core (CVE-2026-106013: login bypass, with X sign-in; fixed in 4.62.0)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 4.61.0')"]

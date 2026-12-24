@@ -1,0 +1,44 @@
+id: bp-micollab-2026
+info:
+  name: "Mitel MiCollab version with exploited flaws (CVE-2026-133275, CVE-2026-146857 and others)"
+  severity: critical
+  confidence: medium
+  description: |
+    Mitel MiCollab reports a version older than 10.3 Hotfix 1. It is affected by the flaws
+    Mitel fixed in November and December 2026, thirteen of which are exploited in the wild;
+    CVE-2026-133275, for example, lets an unauthenticated attacker upload files to the
+    conferencing component. The version is read from a page anyone can open; nothing
+    exploits the flaw. A build with the fix backported, or a site protected by a firewall
+    rule instead of the update, is reported too. A 10.3 server that doesn't give its full
+    build isn't reported. A second request, for a file that doesn't exist, makes sure the
+    answer is MiCollab's own.
+  remediation: |
+    Update MiCollab to 10.3 HF1 (10.3.0.105) or later and follow Mitel's hardening guide
+    (KB000129466). Then look for files and accounts you didn't add.
+  reference:
+    - https://www.mitel.com/support/security-advisories
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-133275
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-146857
+  classification:
+    cwe-id: CWE-434
+  tags: cve,cve2026,mitel,micollab,version,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/ucs/micollab/version.json'
+      - '{{BaseURL}}/ucs/micollab/{{randstr}}.json'
+    req-condition: true
+    extractors:
+      - type: regex
+        name: ver
+        group: 1
+        internal: true
+        regex: ['^\s{0,4}\{\s{0,4}"version"\s{0,3}:\s{0,3}"(\d{1,2}\.\d{1,2}(?:\.\d{1,3}){0,2})']
+    matchers-condition: and
+    matchers:
+      - type: dsl
+        condition: and
+        dsl:
+          - "status_code_1 == 200"
+          - "!contains(body_2, '\"version\"')"
+          - "compare_versions(ver, '< 10.3.0') || compare_versions(ver, '>= 10.3.0.1, < 10.3.0.105')"

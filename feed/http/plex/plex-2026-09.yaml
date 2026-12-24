@@ -1,0 +1,43 @@
+id: bp-plex-2026-09
+info:
+  name: "Plex Media Server without the September 2026 fixes (CVE-2026-96652 and others)"
+  severity: high
+  confidence: medium
+  description: |
+    This Plex Media Server is older than 1.43.3.10861 and has four flaws on CISA's list of
+    exploited ones: CVE-2026-96652 and CVE-2026-96655 make it send requests to other
+    addresses, CVE-2026-96654 calls plugin functions, and CVE-2026-96656 writes files that
+    run at the next start. The last two steps need an account, and together they give
+    control of the machine. The check reads /identity. The check compares a version number,
+    so it can't see a fix added without changing the number, or a rule in front of the
+    server that blocks the attack.
+  remediation: |
+    Update to Plex Media Server 1.43.3.10861 or later, sign out all devices to renew the
+    tokens, and check the plug-in and codec folders for .so files you don't know.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-96652
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-96654
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-96655
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-96656
+  classification:
+    cwe-id: CWE-918
+  tags: cve,cve2026,plex,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/identity"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\\sversion=\"(\\d+\\.\\d+\\.\\d+\\.\\d+)-[0-9a-f]+\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-96652, CVE-2026-96654, CVE-2026-96655, CVE-2026-96656"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '<MediaContainer', 'machineIdentifier=')"
+        - "compare_versions(ver, '>= 0.9.0.0, < 1.43.3.10861')"

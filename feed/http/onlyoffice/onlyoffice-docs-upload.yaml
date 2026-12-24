@@ -1,0 +1,41 @@
+id: bp-onlyoffice-docs-upload
+info:
+  name: "ONLYOFFICE Docs file write through an upload (CVE-2021-3199)"
+  severity: critical
+  confidence: medium
+  description: |
+    This ONLYOFFICE Docs (Document Server) is older than 5.6.3. When its tokens (JWT) use a
+    known or leaked secret, an uploaded image can be written outside its folder, which leads
+    to code running. CVE-2021-3199 was added to CISA's list of exploited flaws in late 2026.
+    The check reads the version in the public api.js and uploads nothing. The check compares
+    a version number, so it can't see a fix added without changing the number, or a rule in
+    front of the server that blocks the attack.
+  remediation: |
+    Update to a current ONLYOFFICE Docs release (5.6.3 is the first fixed one) and set a
+    new, random JWT secret here and in every application connected to it.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2021-3199
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2021,onlyoffice,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/web-apps/apps/api/documents/api.js"
+    - "{{BaseURL}}/ds-vpath/web-apps/apps/api/documents/api.js"
+  stop-at-first-match: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["DocEditor\\.version\\s*=\\s*function\\s*\\(\\)\\s*\\{\\s*return\\s*[\"\\'](\\d+\\.\\d+\\.\\d+)"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2021-3199"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, 'DocsAPI')"
+        - "compare_versions(ver, '>= 4.0.0, < 5.6.3')"

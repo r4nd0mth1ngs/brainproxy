@@ -1,0 +1,36 @@
+id: bp-catdv-exposure
+info:
+  name: "CatDV Server is reachable (CVE-2026-156441, CVE-2026-156442 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is a Quantum CatDV Server. Before 10.8.1, CVE-2026-156441 lets anyone create an
+    account, an administrator's included, and CVE-2026-156442 is an SQL injection for
+    signed-in users. Both are exploited in the wild. The information page names the version
+    of the web interface, which may not be that of the server. This shows that the product
+    is reachable, not that it is vulnerable: the installed version isn't visible without
+    signing in, so compare it with the fixed releases on the appliance. The check only opens
+    public pages.
+  remediation: |
+    Update CatDV Server to 10.8.1 or later, remove accounts you didn't create, and keep it
+    off untrusted networks.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-156441
+    - https://thehackernews.com/2026/12/hackers-exploit-two-quantum-catdv-zero.html
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,catdv,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/catdv/api/info'
+      - '{{BaseURL}}/api/info'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['"apiVersion"', 'CatDV']

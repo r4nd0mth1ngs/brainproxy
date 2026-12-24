@@ -1,0 +1,57 @@
+id: bp-gitlab-2026-critical
+info:
+  name: "GitLab without a critical 2026 fix (CVE-2026-97229, CVE-2026-151084)"
+  severity: critical
+  confidence: medium
+  description: |
+    This GitLab is missing a fix for a flaw that can lead to code running on the server:
+    CVE-2026-97229 (a regular expression in a CI/CD configuration, exploited and on CISA's
+    list), CVE-2026-105437 in the bundled Git, or CVE-2026-151084 in the bundled ExifTool.
+    GitLab only gives its version to signed-in users, so this check finds something only
+    when the scan has a GitLab session (--auth); no finding without one means nothing. It
+    reads /api/v4/version. The check compares a version number, so it can't see a fix added
+    without changing the number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update to GitLab 19.6.4, 19.5.11 or 19.4.13 or later. After running a version open to
+    CVE-2026-97229, look for signs of compromise and rotate the runner tokens, CI/CD
+    variables and the secrets in gitlab-secrets.json.
+  reference:
+    - https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-4-2-released/
+    - https://docs.gitlab.com/releases/patches/patch-release-gitlab-19-6-4-released/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-97229
+  classification:
+    cwe-id: CWE-190
+  tags: cve,cve2026,gitlab,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/v4/version"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)(?:-[a-z]+)?\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-97229 (exploited)"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"revision\"')"
+        - "compare_versions(ver, '>= 19.2.0, < 19.2.8') || compare_versions(ver, '>= 19.3.0, < 19.3.5') || compare_versions(ver, '>= 19.4.0, < 19.4.2')"
+    - type: dsl
+      name: "CVE-2026-105437 (Git)"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"revision\"')"
+        - "compare_versions(ver, '>= 16.2.0, < 19.2.0') || compare_versions(ver, '>= 19.2.8, < 19.3.0') || compare_versions(ver, '>= 19.3.5, < 19.3.8') || compare_versions(ver, '>= 19.4.2, < 19.4.6') || compare_versions(ver, '>= 19.5.0, < 19.5.4')"
+    - type: dsl
+      name: "CVE-2026-151084 (ExifTool)"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"revision\"')"
+        - "compare_versions(ver, '>= 19.3.8, < 19.4.0') || compare_versions(ver, '>= 19.4.6, < 19.4.13') || compare_versions(ver, '>= 19.5.4, < 19.5.11') || compare_versions(ver, '>= 19.6.0, < 19.6.4')"

@@ -1,0 +1,37 @@
+id: bp-hfs-session-forgery
+info:
+  name: "Rejetto HFS session forgery (CVE-2026-61500)"
+  severity: critical
+  confidence: medium
+  description: |
+    This HFS 3 signs its session cookies with a key an attacker can work out from a few
+    login responses, and so sign in as the administrator, who can run commands. It is on
+    CISA's list of exploited flaws. The check reads the version in the page at /. The check
+    compares a version number, so it can't see a fix added without changing the number, or a
+    rule in front of the server that blocks the attack.
+  remediation: |
+    Update to HFS 3.4.3 or later (3.2.1 is the first fixed version), then change the
+    administrator password and check the configured plugins and server_code.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-61500
+  classification:
+    cwe-id: CWE-338
+  tags: cve,cve2026,hfs,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["HFS\\s*=\\s*\\{\\s*\"VERSION\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-61500"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 3.0.0, < 3.2.1')"

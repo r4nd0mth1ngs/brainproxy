@@ -1,0 +1,39 @@
+id: bp-traefik-digest-bypass
+info:
+  name: "Traefik digest authentication bypass (CVE-2026-85595)"
+  severity: high
+  confidence: medium
+  description: |
+    This Traefik accepts a digest login for a user that doesn't exist, computed with an
+    empty password, so routes protected only by the digestAuth middleware are open. Routes
+    that use another kind of authentication aren't affected. The check reads /api/version,
+    which also means Traefik's API answers here without a login. The check compares a
+    version number, so it can't see a fix added without changing the number, or a rule in
+    front of the server that blocks the attack.
+  remediation: |
+    Update to Traefik 2.11.55 or 3.7.11 or later; 2.11.67, 3.7.23 and 3.8.3 are the current
+    releases with later fixes. Don't expose the API and dashboard without a login.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-85595
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2026,traefik,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/version"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"Version\"\\s*:\\s*\"v?(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-85595"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"Codename\"', '\"startDate\"')"
+        - "compare_versions(ver, '>= 2.0.0, < 2.11.55') || compare_versions(ver, '>= 3.0.0, < 3.7.11')"

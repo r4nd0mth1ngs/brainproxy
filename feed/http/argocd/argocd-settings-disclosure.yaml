@@ -1,0 +1,39 @@
+id: bp-argocd-settings-disclosure
+info:
+  name: "Argo CD settings are readable without a login (CVE-2024-37152)"
+  severity: medium
+  confidence: medium
+  description: |
+    This Argo CD answers /api/v1/settings to anyone with settings meant for signed-in users.
+    CVE-2024-37152 was added to CISA's list of exploited flaws in late 2026. The check reads
+    /api/version, not the settings. The check compares a version number, so it can't see a
+    fix added without changing the number, or a rule in front of the server that blocks the
+    attack.
+  remediation: |
+    Update to a supported Argo CD release: 3.4.19, 3.5.13 or 3.6.7 or later. The first fixed
+    versions were 2.9.17, 2.10.12 and 2.11.3.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2024-37152
+    - https://github.com/argoproj/argo-cd/security/advisories
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2024,argocd,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/version"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["^\\s*\\{\\s*\"Version\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)(?:\\+[0-9a-f]+(?:\\.dirty)?)?\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2024-37152"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "!contains(body, '\"Codename\"')"
+        - "compare_versions(ver, '>= 2.9.3, < 2.9.17') || compare_versions(ver, '>= 2.10.0, < 2.10.12') || compare_versions(ver, '>= 2.11.0, < 2.11.3')"

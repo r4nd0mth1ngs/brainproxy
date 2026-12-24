@@ -1,0 +1,47 @@
+id: bp-geoserver-2026-11
+info:
+  name: "GeoServer version with exploited flaws (CVE-2026-120705, CVE-2026-129243)"
+  severity: critical
+  confidence: medium
+  description: |
+    The GeoServer version on the welcome page is affected by CVE-2026-120705 (XML injection
+    through a built-in WFS stored query) and CVE-2026-129243 (a crafted service name skips
+    the service security rules). Both work without signing in and are exploited in the wild.
+    The version is read from a page anyone can open; nothing exploits the flaw. A build with
+    the fix backported, or a site protected by a firewall rule instead of the update, is
+    reported too.
+  remediation: |
+    Update GeoServer to 2.27.7, 2.28.6, 3.0.2 or later.
+  reference:
+    - https://geoserver.org/announcements/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-120705
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-129243
+  classification:
+    cwe-id: CWE-91
+  tags: cve,cve2026,geoserver,version,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/geoserver/web/'
+      - '{{BaseURL}}/web/'
+    stop-at-first-match: true
+    host-redirects: true
+    extractors:
+      - type: regex
+        name: ver
+        part: body
+        group: 1
+        regex: ['(?:<span>GeoServer |running version <strong>)(\d{1,2}\.\d{1,3}\.\d{1,3})']
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: or
+        words: ['GeoServer: Welcome', 'GeoServerHomePage']
+      - type: dsl
+        condition: or
+        dsl:
+          - "compare_versions(ver, '< 2.27.7')"
+          - "compare_versions(ver, '>= 2.28.0, < 2.28.6')"
+          - "compare_versions(ver, '>= 3.0.0, < 3.0.2')"

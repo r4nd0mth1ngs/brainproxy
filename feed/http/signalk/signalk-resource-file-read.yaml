@@ -1,0 +1,37 @@
+id: bp-signalk-resource-file-read
+info:
+  name: "Signal K Server file read without a login (CVE-2026-123807)"
+  severity: high
+  confidence: medium
+  description: |
+    Anyone can read JSON files from this Signal K Server, among them security.json with the
+    password hashes and the key that signs its tokens. The check reads the server's
+    discovery document at /signalk. The check compares a version number, so it can't see a
+    fix added without changing the number, or a rule in front of the server that blocks the
+    attack.
+  remediation: |
+    Update to Signal K Server 2.34.0 or later, then change the passwords and remove
+    security.json's secretKey so a new one is made.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-123807
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,signalk,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/signalk"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"server\"\\s*:\\s*\\{\\s*\"id\"\\s*:\\s*\"signalk-server-node\"\\s*,\\s*\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-123807"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 2.0.0, < 2.34.0')"

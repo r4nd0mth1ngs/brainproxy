@@ -1,0 +1,28 @@
+id: bp-xen-orchestra-exposed
+info:
+  name: "Xen Orchestra is reachable (CVE-2026-133469 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The Xen Orchestra sign-in page is reachable. In xen-orchestra before 6.9.2 and in
+    6.10.0, a crafted cookie gets past the REST API's login, which gives control of the
+    virtual machines; CVE-2026-133469 is exploited and on CISA's list. The page doesn't show
+    the version, so this says the console can be reached, not that it is unpatched. The
+    check reads /signin and sends no cookie.
+  remediation: |
+    Update to Xen Orchestra 6.9.2 or 6.10.1 or later (xo-server 5.211.2 or 5.213.1), keep it
+    on a management network, and delete authentication tokens you don't know.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-133469
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2026,xen-orchestra,exposure,kev,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/signin"]
+  host-redirects: true
+  matchers-condition: and
+  matchers:
+    - {type: status, status: [200]}
+    - {type: regex, regex: ['<title>\s*Xen Orchestra\s*</title>']}
+    - {type: word, words: ['action="signin/local', 'action="/signin/local', "action='signin/local"], condition: or}

@@ -1,0 +1,50 @@
+id: bp-metabase-2026
+info:
+  name: "Metabase without a critical 2026 fix (CVE-2026-72898, CVE-2026-72899)"
+  severity: critical
+  confidence: medium
+  description: |
+    This Metabase is older than a security release its makers rate critical: SQL injection
+    without a login or through a public dashboard that leads to administrator access
+    (CVE-2026-72898, exploited and on CISA's list, and CVE-2026-72899), the August batch
+    (GHSA-r495-55cx-fjh7), or, on version 64, GHSA-v44v-x8x4-mvcw. Metabase holds the
+    credentials of the databases it reads. The check reads the public properties the sign-in
+    page uses. The check compares a version number, so it can't see a fix added without
+    changing the number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update to 0.58.42, 0.64.8 or 0.65.6 or later (1.x with the same numbers for Pro and
+    Enterprise). Then review administrator accounts, API keys and the credentials of
+    connected databases.
+  reference:
+    - https://github.com/metabase/metabase/security/advisories
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-72898
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-72899
+  classification:
+    cwe-id: CWE-89
+  tags: cve,cve2026,metabase,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/api/session/properties"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"tag\"\\s*:\\s*\"v[01]\\.(\\d+\\.\\d+(?:\\.\\d+)*)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-72898, CVE-2026-72899, GHSA-r495-55cx-fjh7"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"anon-tracking-enabled\"', '\"tag\"')"
+        - "compare_versions(ver, '>= 58.0, < 58.28') || compare_versions(ver, '>= 59.0, < 59.25') || compare_versions(ver, '>= 60.0, < 60.21') || compare_versions(ver, '>= 61.0, < 61.15') || compare_versions(ver, '>= 62.0, < 62.13') || compare_versions(ver, '>= 63.0, < 63.10')"
+    - type: dsl
+      name: "GHSA-v44v-x8x4-mvcw"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, '\"anon-tracking-enabled\"', '\"tag\"')"
+        - "compare_versions(ver, '>= 64.0, < 64.3.4')"

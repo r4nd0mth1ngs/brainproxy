@@ -1,0 +1,41 @@
+id: bp-ollama-pull-file-write
+info:
+  name: "Ollama file write through a model download (CVE-2026-103663)"
+  severity: critical
+  confidence: medium
+  description: |
+    Anyone who can reach this Ollama can make it pull a model whose name points outside the
+    model folder, which writes files on the machine and can lead to code running. The check
+    reads the greeting on / and /api/version, and pulls nothing. Ollama has no login of its
+    own, so a reachable API is a problem even once updated. The check compares a version
+    number, so it can't see a fix added without changing the number, or a rule in front of
+    the server that blocks the attack.
+  remediation: |
+    Update to Ollama 0.35.0 or later, and bind it to localhost or put it behind a proxy that
+    asks for a login.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-103663
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,ollama,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+    - "{{BaseURL}}/api/version"
+  req-condition: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["^\\{\"version\":\"(\\d+\\.\\d+\\.\\d+)\"\\}\\s*$"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-103663"
+      condition: and
+      dsl:
+        - "contains(body_1, 'Ollama is running')"
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 0.14.3, < 0.35.0')"

@@ -1,0 +1,36 @@
+id: bp-movabletype-wizard-exposed
+info:
+  name: "Movable Type setup wizard is reachable (CVE-2026-125615)"
+  severity: high
+  confidence: medium
+  description: |
+    Movable Type's setup wizard, mt-wizard.cgi, answers anyone. In versions before 9.3.2,
+    9.0.12 and 8.8.8, and in PowerCMS, one request to it runs a command on the server;
+    CVE-2026-125615 is exploited and on CISA's list. The check opens the wizard's first page
+    and submits nothing, and that page doesn't show the version, so this says the wizard can
+    be reached, not that it is unpatched.
+  remediation: |
+    Update to Movable Type 9.3.3, 9.0.13 or 8.8.9 or later (these also fix CVE-2026-144980),
+    or the PowerCMS release from its vendor's December advisory. The wizard isn't needed
+    after setup: delete mt-wizard.cgi or remove its execute permission. Then look for signs
+    of compromise.
+  reference:
+    - https://movabletype.org/news/2026/12/mt-932-released.html
+    - https://jvn.jp/en/jp/JVN73624238/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-125615
+  classification:
+    cwe-id: CWE-78
+  tags: cve,cve2026,movabletype,exposure,kev,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/cgi-bin/mt/mt-wizard.cgi"
+    - "{{BaseURL}}/mt/mt-wizard.cgi"
+    - "{{BaseURL}}/cgi-bin/mt-wizard.cgi"
+    - "{{BaseURL}}/mt-wizard.cgi"
+  stop-at-first-match: true
+  matchers-condition: and
+  matchers:
+    - {type: status, status: [200]}
+    - {type: regex, regex: ['<title>[^<]{0,200}Movable Type[^<]{0,40}</title>']}
+    - {type: word, words: ['mt-static', 'default_language'], condition: or}

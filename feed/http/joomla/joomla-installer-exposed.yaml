@@ -1,0 +1,29 @@
+id: bp-joomla-installer-exposed
+info:
+  name: "Joomla web installer is open (CVE-2026-123214)"
+  severity: critical
+  confidence: high
+  description: |
+    The Joomla web installer is on this site and answers anyone. Up to Joomla 5.4.10 and
+    6.2.0 it keeps working after the site is set up, so a visitor can point the site at a
+    database of their own and take it over (CVE-2026-123214). The check opens the
+    installer's first page and submits nothing. A site that is being installed right now
+    looks the same.
+  remediation: |
+    Delete the installation folder, then update to Joomla 5.4.12 or 6.2.2 or later. Check
+    configuration.php for database settings you didn't make.
+  reference:
+    - https://developer.joomla.org/security-centre/1109-20261111-core-missing-authentication-in-web-installer.html
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-123214
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,joomla,exposure,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/installation/index.php"]
+  host-redirects: true
+  matchers-condition: and
+  matchers:
+    - {type: status, status: [200]}
+    - {type: regex, regex: ['<title>[^<]{0,80}Joomla[^<]{0,80}</title>']}
+    - {type: word, words: ['name="jform[site_name]"', 'id="jform_site_name"'], condition: or}

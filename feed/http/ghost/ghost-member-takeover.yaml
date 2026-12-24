@@ -1,0 +1,41 @@
+id: bp-ghost-member-takeover
+info:
+  name: "Ghost older than 6.81 (GHSA-g4rv-qg34-mh56)"
+  severity: high
+  confidence: medium
+  description: |
+    On this Ghost anyone can take over a member's account through a Stripe checkout with an
+    old session; it matters on sites with paid memberships. Versions before 6.76 also let
+    login attempts get past the rate limit (GHSA-fxxr-gqx3-p253), and 6.56 to 6.66 can run
+    code from a bookmark card an editor opens (CVE-2026-105642). The check reads the
+    generator tag, which gives only the first two numbers, enough here. The check compares a
+    version number, so it can't see a fix added without changing the number, or a rule in
+    front of the server that blocks the attack.
+  remediation: |
+    Update to Ghost 6.81.0 or later.
+  reference:
+    - https://github.com/TryGhost/Ghost/security/advisories/GHSA-g4rv-qg34-mh56
+    - https://github.com/TryGhost/Ghost/security/advisories/GHSA-fxxr-gqx3-p253
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-105642
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2026,ghost,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+  host-redirects: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["<meta name=\"generator\" content=\"Ghost (\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "GHSA-g4rv-qg34-mh56"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 5.21, < 6.81')"

@@ -1,0 +1,37 @@
+id: bp-ahsaycbs-exposure
+info:
+  name: "AhsayCBS backup server is reachable (CVE-2026-105133, CVE-2026-105134 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site answers as the API of an AhsayCBS backup server. CVE-2026-105133 bypasses its
+    sign-in and CVE-2026-105134 runs commands, in versions up to 9.15.2.69 and 10.3.4.44.
+    Both are exploited in the wild. The check sends an empty request without credentials,
+    which the server refuses with an error only this product gives. This shows that the
+    product is reachable, not that it is vulnerable: the installed version isn't visible
+    without signing in, so compare it with the fixed releases on the appliance. The check
+    only opens public pages.
+  remediation: |
+    Update AhsayCBS to 9.15.2.70 or 10.3.4.45 or later, keep it off untrusted networks, and
+    review its system users and replication receivers.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-105133
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-105134
+  classification:
+    cwe-id: CWE-287
+  tags: cve,cve2026,ahsay,exposure,kev,quick-check
+http:
+  - method: POST
+    path:
+      - '{{BaseURL}}/obs/api/json/ListSystemUsers.do'
+    headers:
+      Content-Type: 'application/json'
+    body: '{}'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['Parameter SysUser is null']

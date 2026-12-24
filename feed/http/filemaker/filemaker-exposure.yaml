@@ -1,0 +1,34 @@
+id: bp-filemaker-exposure
+info:
+  name: "FileMaker Server is reachable (CVE-2026-86934 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is a Claris FileMaker Server. Before 26.0.3, CVE-2026-86934 lets a request with
+    a crafted header use XML web publishing although it is turned off, and with it the
+    hosted databases. It is exploited in the wild. This shows that the product is reachable,
+    not that it is vulnerable: the installed version isn't visible without signing in, so
+    compare it with the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update FileMaker Server to 26.0.3 or later, and make sure that no hosted file has a
+    guest account or an account with a weak password.
+  reference:
+    - https://support.claris.com/s/answerview?anum=000049217
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-86934
+  classification:
+    cwe-id: CWE-863
+  tags: cve,cve2026,filemaker,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/fmi/webd/'
+      - '{{BaseURL}}/admin-console/signin'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: or
+        words: ['<title>Claris FileMaker WebDirect</title>', '<title>Claris FileMaker Server Admin Console</title>']

@@ -1,0 +1,49 @@
+id: bp-wordpress-plugins-no-fix-2026
+info:
+  name: "WordPress plugin with an unfixed remote code execution flaw"
+  severity: critical
+  confidence: medium
+  description: |
+    This site uses a WordPress plugin that wordpress.org closed with an unfixed flaw letting
+    anyone run code on the site. WP Duplicate (its folder is local-sync) is being exploited
+    through CVE-2026-123751. The check opens the front page once, sees which of these
+    plugins it loads files from, and reads the readme.txt of those only. A plugin that adds
+    nothing to the front page is missed, and a host that patched a plugin without updating
+    it is reported wrongly. Covered: local-sync (CVE-2026-123751), locateandfilter
+    (CVE-2026-116625).
+  remediation: |
+    Delete the plugin, deactivating it isn't enough, because its files can still be
+    requested. Then look for PHP files, plugins and administrators you don't know, and
+    change the site's passwords and keys.
+  reference:
+    - https://www.wordfence.com/threat-intel/vulnerabilities
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-123751
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-116625
+  classification:
+    cwe-id: CWE-1395
+  tags: cve,cve2026,wordpress,wp-plugin,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  host-redirects: true
+  extractors:
+    - {type: regex, name: p0, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(local-sync)\\\\?/"]}
+    - {type: regex, name: p1, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(locateandfilter)\\\\?/"]}
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p0}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "local-sync (CVE-2026-123751: file upload, exploited (WP Duplicate); no fix)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.1.11')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p1}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "locateandfilter (CVE-2026-116625: code execution; no fix)"
+      condition: and
+      dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.7.1')"]

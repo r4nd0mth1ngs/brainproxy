@@ -1,0 +1,32 @@
+id: bp-sap-portal-exposure
+info:
+  name: "SAP NetWeaver Enterprise Portal is reachable (CVE-2025-42884 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is an SAP NetWeaver Enterprise Portal. CVE-2025-42884 lets an unauthenticated
+    attacker point the portal at a directory service of their choice, which can disclose or
+    change information about the server. CISA lists it as exploited. This shows that the
+    product is reachable, not that it is vulnerable: the installed version isn't visible
+    without signing in, so compare it with the fixed releases on the appliance. The check
+    only opens public pages.
+  remediation: |
+    Apply SAP security note 3660969.
+  reference:
+    - https://me.sap.com/notes/3660969
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-42884
+  classification:
+    cwe-id: CWE-943
+  tags: cve,cve2025,sap,netweaver,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/irj/portal'
+    host-redirects: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: regex
+        part: body
+        condition: and
+        regex: ['(?i)<title>SAP(?:&#x20;|\s)NetWeaver(?:&#x20;|\s)Portal</title>']

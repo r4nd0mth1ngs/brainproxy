@@ -1,0 +1,37 @@
+id: bp-oracle-ebs-exposure
+info:
+  name: "Oracle E-Business Suite is reachable (CVE-2026-101767 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the sign-in page of Oracle E-Business Suite. CVE-2026-101767 lets an
+    unauthenticated attacker take over the Application Object Library of 12.2.3 to 12.2.15;
+    an exploit is public and attacks have been reported, though CISA hadn't listed it when
+    this was written. This shows that the product is reachable, not that it is vulnerable:
+    the installed version isn't visible without signing in, so compare it with the fixed
+    releases on the appliance. The check only opens public pages.
+  remediation: |
+    Apply the October 2026 Critical Patch Update for E-Business Suite, or a later one, and
+    don't publish pages that don't need to be public (Oracle's URL firewall).
+  reference:
+    - https://www.oracle.com/security-alerts/cpuoct2026.html
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-101767
+  tags: cve,cve2026,oracle,ebs,exposure,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/OA_HTML/AppsLocalLogin.jsp'
+    host-redirects: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['/OA_HTML/']
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: or
+        words: ['E-Business Suite', '/OA_HTML/cabo/', '/OA_HTML/OA.jsp']

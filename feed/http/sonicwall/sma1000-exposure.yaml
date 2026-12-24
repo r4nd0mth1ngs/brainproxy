@@ -1,0 +1,31 @@
+id: bp-sma1000-exposure
+info:
+  name: "SonicWall SMA 1000 is reachable (CVE-2026-102255, CVE-2026-152654 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The Server header is that of a SonicWall SMA 1000 appliance. CVE-2026-102255 lets an
+    unauthenticated attacker send requests to internal functions through the WorkPlace
+    portal, and CVE-2026-152654 bypasses the sign-in of the 12.4 management console. Neither
+    is on CISA's exploited list. This shows that the product is reachable, not that it is
+    vulnerable: the installed version isn't visible without signing in, so compare it with
+    the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update to 12.4.3-04052 or 12.5.0-03082 or later, and keep the management console off
+    untrusted networks.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-102255
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-152654
+  classification:
+    cwe-id: CWE-918
+  tags: cve,cve2026,sonicwall,sma1000,exposure,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/'
+    matchers-condition: and
+    matchers:
+      - type: regex
+        part: header
+        condition: and
+        regex: ['(?im)^server:\s{0,3}SMA/\d']

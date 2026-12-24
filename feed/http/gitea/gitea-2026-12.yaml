@@ -1,0 +1,43 @@
+id: bp-gitea-2026-12
+info:
+  name: "Gitea older than 28.5.0"
+  severity: high
+  confidence: medium
+  description: |
+    This Gitea is missing the fixes of 18 December 2026: Terraform state in public and
+    limited owners' packages can be read without a login (CVE-2026-78035), a push mirror can
+    overwrite a hook and run commands (CVE-2026-72504, needs an account), and visitors can
+    exhaust the server's memory (CVE-2026-142019, CVE-2026-152618). The check reads
+    /api/v1/version, and the page at / to be sure it is Gitea. The check compares a version
+    number, so it can't see a fix added without changing the number, or a rule in front of
+    the server that blocks the attack.
+  remediation: |
+    Update to Gitea 28.5.0 or later. Rotate any credentials kept in Terraform state stored
+    in Gitea.
+  reference:
+    - https://github.com/go-gitea/gitea/security/advisories
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-78035
+  classification:
+    cwe-id: CWE-862
+  tags: cve,cve2026,gitea,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+    - "{{BaseURL}}/api/v1/version"
+  req-condition: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["^\\{\"version\":\"(\\d+\\.\\d+\\.\\d+)\"\\}\\s*$"]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-78035, CVE-2026-72504 and others"
+      condition: and
+      dsl:
+        - "contains(all_headers_1, 'i_like_gitea') || contains(body_1, 'about.gitea.com') || contains(body_1, 'Gitea - Git with a cup of tea')"
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 1.0.0, < 28.5.0')"

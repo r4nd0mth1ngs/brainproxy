@@ -1,0 +1,41 @@
+id: bp-trafficserver-2026-12
+info:
+  name: "Apache Traffic Server request smuggling (CVE-2026-150536 and others)"
+  severity: critical
+  confidence: medium
+  description: |
+    This Apache Traffic Server is older than the releases of December 2026. CVE-2026-150536
+    (header names that collide with a known header's hash) and, on the newest versions,
+    CVE-2026-150577 (two chunked Transfer-Encoding lines) let an attacker smuggle requests
+    past the proxy; others in the batch overflow buffers in optional plugins. The version
+    comes from a response header. Packages that name a distribution there (Debian, Ubuntu,
+    Red Hat and others) are left out, because those get fixes without a new version number;
+    other rebuilt packages can still be reported wrongly.
+  remediation: |
+    Update to Apache Traffic Server 9.2.17 or 10.2.2 or later. Set
+    proxy.config.http.response_server_enabled to 0 or 2 so the version isn't sent.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-150536
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-150577
+  classification:
+    cwe-id: CWE-444
+  tags: cve,cve2026,trafficserver,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  extractors:
+    - type: regex
+      name: line
+      internal: true
+      part: header
+      group: 1
+      regex: ["(?im)^([^\\r\\n]*(?:^|[^\\w-])ATS/\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}\\b[^\\r\\n]*)"]
+    - type: dsl
+      name: ver
+      dsl:
+        - "replace_regex(line, '(?i)^(?:.*(?:\\\\([^()]{0,60}\\\\b(?:Debian|Ubuntu|Raspbian|Red ?Hat|RHEL|CentOS|Fedora|Rocky|Alma(?:Linux)?|Oracle|SUSE|openSUSE|SLES|Amazon|Gentoo|Mageia|Mint|FreeBSD|OpenBSD|NetBSD)\\\\b[^()]{0,60}\\\\)|ATS/\\\\d{1,6}\\\\.\\\\d{1,6}\\\\.\\\\d{1,6}[-+~][\\\\w.+~-]{0,60}?(?:ubuntu|deb|el\\\\d|fc\\\\d|mga|suse|alpine|amzn)).*|.*?(?:^|[^\\\\w-])ATS/(\\\\d{1,6}\\\\.\\\\d{1,6}\\\\.\\\\d{1,6})\\\\b.*)$', '${1}')"
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-150536 request smuggling"
+      dsl: ["compare_versions(ver, '>= 9.0.0, < 9.2.17') || compare_versions(ver, '>= 10.0.0, < 10.2.2')"]

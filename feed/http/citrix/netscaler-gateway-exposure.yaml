@@ -1,0 +1,38 @@
+id: bp-netscaler-gateway-exposure
+info:
+  name: "NetScaler Gateway is reachable (CVE-2026-88771, CVE-2026-88772, CVE-2026-88779 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is a NetScaler Gateway or AAA sign-in page. NetScaler ADC and Gateway were
+    attacked in September 2026 through CVE-2026-88771 and CVE-2026-88772 (unauthenticated
+    code execution) and CVE-2026-88779, and more memory flaws were fixed in November and
+    December. This shows that the product is reachable, not that it is vulnerable: the
+    installed version isn't visible without signing in, so compare it with the fixed
+    releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update to 14.1-73.64 or 13.1-64.43 or later, the December 2026 releases (14.1-73.37 and
+    13.1-64.23 were the first to fix CVE-2026-88771 and CVE-2026-88772; 14.1-73.41 and
+    13.1-64.28 fix CVE-2026-88779). End all sessions afterwards, look for signs of
+    compromise and change the credentials and keys the appliance holds.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-88771
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-88779
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-141111
+  classification:
+    cwe-id: CWE-20
+  tags: cve,cve2026,citrix,netscaler,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/vpn/index.html'
+      - '{{BaseURL}}/logon/LogonPoint/index.html'
+      - '{{BaseURL}}/logon/LogonPoint/tmindex.html'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: regex
+        part: body
+        condition: or
+        regex: ['(?i)<title>\s{0,8}(?:citrix|netscaler) (?:gateway|aaa)\s{0,8}</title>', '_ctxstxt_(?:CitrixCopyright|NetscalerGateway|NetscalerAAA)']

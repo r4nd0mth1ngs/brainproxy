@@ -1,0 +1,38 @@
+id: bp-axis1-cve-2026-90436
+info:
+  name: "Apache Axis 1 services are reachable (CVE-2026-90436)"
+  severity: critical
+  confidence: medium
+  description: |
+    The site answers with the service list or service page of Apache Axis 1. Every 1.x
+    version is affected by CVE-2026-90436: a crafted SOAP message makes the server load a
+    class of the attacker's choice before any sign-in, which leads to code execution when a
+    suitable class is present. It is exploited in the wild, and Apache won't release a fix.
+    The check opens the public service pages and sends no SOAP message. A vendor's own Axis
+    build that includes the published source fix looks the same.
+  remediation: |
+    Remove Axis 1 or move the services to a maintained SOAP engine such as Axis 2 or CXF. If
+    it is part of a product, install that vendor's update. Until then block the services
+    from untrusted networks, or rebuild Axis with commit 41f3b4e8d04e.
+  reference:
+    - https://lists.apache.org/thread.html/8slf0j9gz35z56t0glt5h0ncwlbn4bdz
+    - https://github.com/apache/axis-axis1-java/commit/41f3b4e8d04e310ca81f86b92630ab2c11d608bd
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-90436
+  classification:
+    cwe-id: CWE-502
+  tags: cve,cve2026,apache,axis,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/axis/services'
+      - '{{BaseURL}}/services'
+      - '{{BaseURL}}/axis/services/Version'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: or
+        words: ['<h2>And now... Some Services</h2>', 'Hi there, this is an AXIS service!']

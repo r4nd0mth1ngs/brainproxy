@@ -1,0 +1,36 @@
+id: bp-liferay-xss-2025
+info:
+  name: "Liferay version with exploited cross-site scripting (CVE-2025-4388, CVE-2025-4576)"
+  severity: medium
+  confidence: medium
+  description: |
+    The Liferay-Portal header names a version affected by CVE-2025-4388, CVE-2025-4576 or
+    both: reflected cross-site scripting that runs script in the browser of someone who
+    follows a crafted link. CISA lists both as exploited. The version comes from a response
+    header; a hotfix installed on top of the release doesn't change it. Portal 7.4.3.132 and
+    133 and the DXP 7.4 updates aren't reported, as the sources disagree on the first and
+    the header's form for the second couldn't be confirmed.
+  remediation: |
+    Update Liferay Portal to a release after 7.4.3.133, or Liferay DXP to the current
+    quarterly release (after 2025.Q1.4, 2024.Q4.7, 2024.Q3.13, 2024.Q2.13 or 2024.Q1.15 in
+    those lines). Set http.header.version.verbosity so the header doesn't name the version.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-4576
+    - https://nvd.nist.gov/vuln/detail/CVE-2025-4388
+  classification:
+    cwe-id: CWE-79
+  tags: cve,cve2025,liferay,version,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/'
+    matchers-condition: or
+    matchers:
+      - type: regex
+        name: Liferay Portal 7.4.0 to 7.4.3.131
+        part: header
+        regex: ['(?im)^liferay-portal:.{0,80}?portal\s{1,3}7\.4\.(?:[0-2]|3\.(?:\d|[1-9]\d|1[0-2]\d|13[01]))\s{1,3}(?:CE|GA)']
+      - type: regex
+        name: Liferay DXP quarterly release
+        part: header
+        regex: ['(?im)^liferay-portal:.{0,80}?\b(?:2025\.Q1\.[0-4]|2024\.Q4\.[0-7]|2024\.Q[23]\.(?:\d|1[0-3])|2024\.Q1\.(?:\d|1[0-5]))\b']

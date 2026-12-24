@@ -1,0 +1,49 @@
+id: bp-vcenter-auth-bypass-2026
+info:
+  name: "vCenter Server build with an exploited authentication bypass (CVE-2026-123890, CVE-2026-123903)"
+  severity: critical
+  confidence: medium
+  description: |
+    vCenter Server reports a build older than the fix for CVE-2026-123890 or
+    CVE-2026-123903, two authentication bypasses in its directory service that give an
+    unauthenticated attacker administrator access. Both are exploited in the wild. The check
+    sends the one call every vSphere client makes before signing in (RetrieveServiceContent,
+    which only reads) and compares the build number in the answer. It doesn't try the
+    bypass. vCenter 9.0 builds from 25901331 on aren't reported, because the build that
+    fixes CVE-2026-123903 there couldn't be confirmed; 7.0 isn't reported either.
+  remediation: |
+    Update to vCenter Server 8.0 U3m or later, 9.0.2.0300 or later, or 9.1.2 or later; the
+    first releases that fix only CVE-2026-123890 are 9.0.2.0200 and 9.1.1.0200. Keep vCenter
+    off untrusted networks, then review administrator accounts and SSO changes, as patching
+    doesn't remove an intruder.
+  reference:
+    - https://support.broadcom.com/web/ecx/support-content-notification/-/external/content/SecurityAdvisories/0/39626
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-123890
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-123903
+  classification:
+    cwe-id: CWE-288
+  tags: cve,cve2026,vmware,vcenter,version,kev,quick-check
+http:
+  - method: POST
+    path:
+      - '{{BaseURL}}/sdk/'
+    headers:
+      Content-Type: 'text/xml; charset=utf-8'
+      SOAPAction: 'urn:vim25/8.0'
+    body: '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><RetrieveServiceContent xmlns="urn:vim25"><_this type="ServiceInstance">ServiceInstance</_this></RetrieveServiceContent></soapenv:Body></soapenv:Envelope>'
+    extractors:
+      - {type: regex, name: rel, group: 1, regex: ['<version>(\d{1,2}\.\d{1,2})[.\d]{0,12}</version>']}
+      - {type: regex, name: ver, group: 1, regex: ['<build>(\d{6,10})</build>']}
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['<apiType>VirtualCenter</apiType>']
+      - type: dsl
+        condition: or
+        dsl:
+          - "rel == '8.0' && to_number(ver) < 25934264"
+          - "rel == '9.0' && to_number(ver) < 25901331"
+          - "rel == '9.1' && to_number(ver) < 25946533"

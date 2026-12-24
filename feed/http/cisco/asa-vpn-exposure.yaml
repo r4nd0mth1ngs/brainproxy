@@ -1,0 +1,32 @@
+id: bp-cisco-asa-vpn-exposure
+info:
+  name: "Cisco ASA or FTD VPN web server is reachable (CVE-2026-131524 exposure)"
+  severity: info
+  confidence: medium
+  description: |
+    The site is the VPN web server of a Cisco Secure Firewall ASA or FTD. CVE-2026-131524 is
+    in that server: an unauthenticated attacker can run code on the firewall. It has been
+    exploited since November 2026. This shows that the product is reachable, not that it is
+    vulnerable: the installed version isn't visible without signing in, so compare it with
+    the fixed releases on the appliance. The check only opens public pages.
+  remediation: |
+    Update to the first fixed release Cisco's Software Checker gives for your version, then
+    look for signs of compromise as the advisory describes.
+  reference:
+    - https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/cisco-sa-asaftd-vpn-rce-r4rHZ4QV
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-131524
+  classification:
+    cwe-id: CWE-122
+  tags: cve,cve2026,cisco,asa,exposure,kev,quick-check
+http:
+  - method: GET
+    path:
+      - '{{BaseURL}}/+CSCOE+/logon.html'
+    matchers-condition: and
+    matchers:
+      - {type: status, status: [200]}
+      - type: word
+        part: body
+        case-insensitive: true
+        condition: and
+        words: ['/+CSCOU+/']

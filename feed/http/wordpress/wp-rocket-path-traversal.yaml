@@ -1,0 +1,38 @@
+id: bp-wp-rocket-path-traversal
+info:
+  name: "WP Rocket path traversal (CVE-2026-125812)"
+  severity: high
+  confidence: medium
+  description: |
+    This site's WP Rocket plugin is older than 3.24.2 and lets a visitor's request name a
+    path outside the folder it should write to. Attacks have been reported. The check reads
+    the generator tag WP Rocket adds to pages; a site can hide that tag, and then nothing is
+    found. The check compares a version number, so it can't see a fix added without changing
+    the number, or a rule in front of the server that blocks the attack.
+  remediation: |
+    Update WP Rocket to 3.24.2 or later and clear its cache. Look for files you don't know
+    under wp-content.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-125812
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,wordpress,wp-rocket,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+  host-redirects: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["<meta name=\"generator\" content=\"WP Rocket (\\d+\\.\\d+(?:\\.\\d+){0,2})\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-125812"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "compare_versions(ver, '>= 3.17.0, < 3.24.2')"

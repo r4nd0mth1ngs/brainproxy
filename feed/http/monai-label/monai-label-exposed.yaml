@@ -1,0 +1,26 @@
+id: bp-monai-label-exposed
+info:
+  name: "MONAI Label API is reachable without a login (CVE-2026-133968)"
+  severity: medium
+  confidence: medium
+  description: |
+    A MONAI Label server answers its API to anyone. In versions before 0.8.6 an upload can
+    be written outside its folder, which leads to code running; CVE-2026-133968 is exploited
+    and on CISA's list. The API doesn't give MONAI Label's own version (the one it shows
+    belongs to the app), so this shows the server is reachable, not that it is unpatched.
+    The check reads /info/ and uploads nothing.
+  remediation: |
+    Update MONAI Label to 0.8.6 or later, turn on its authentication and keep the server off
+    the internet: it handles medical images.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-133968
+  classification:
+    cwe-id: CWE-22
+  tags: cve,cve2026,monai-label,exposure,kev,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/info/"]
+  matchers-condition: and
+  matchers:
+    - {type: status, status: [200]}
+    - {type: word, words: ['"models"', '"trainers"', '"strategies"', '"datastore"'], condition: and}

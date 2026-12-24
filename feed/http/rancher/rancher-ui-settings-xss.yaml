@@ -1,0 +1,38 @@
+id: bp-rancher-ui-settings-xss
+info:
+  name: "Rancher settings can be changed without a login (CVE-2026-88804)"
+  severity: high
+  confidence: medium
+  description: |
+    This Rancher lets anyone change public UI settings, which plants a script that runs for
+    every administrator who opens Rancher and so gives control of the clusters it manages.
+    The check reads /rancherversion. The check compares a version number, so it can't see a
+    fix added without changing the number, or a rule in front of the server that blocks the
+    attack.
+  remediation: |
+    Update to Rancher 2.15.2, 2.14.6, 2.13.10, 2.12.14 or 2.11.18 or later, then look at the
+    ui-* settings for values you didn't set.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-88804
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,rancher,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/rancherversion"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\"Version\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-88804"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains(body, '\"RancherPrime\"')"
+        - "compare_versions(ver, '>= 2.11.0, < 2.11.18') || compare_versions(ver, '>= 2.12.0, < 2.12.14') || compare_versions(ver, '>= 2.13.0, < 2.13.10') || compare_versions(ver, '>= 2.14.0, < 2.14.6') || compare_versions(ver, '>= 2.15.0, < 2.15.2')"

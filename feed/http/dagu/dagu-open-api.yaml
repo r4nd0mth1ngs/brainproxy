@@ -1,0 +1,40 @@
+id: bp-dagu-open-api
+info:
+  name: "Dagu runs commands for anyone (CVE-2026-126752)"
+  severity: critical
+  confidence: medium
+  description: |
+    This Dagu says its authentication mode is none, the default before 2.0.0: anyone who can
+    reach it can submit a workflow with shell commands. It is exploited. The check reads the
+    version and the mode from the page at / and submits nothing. A user name and password or
+    an API token set apart from that mode, or a proxy that asks for a login on the API only,
+    makes this wrong. The oldest affected releases don't show the mode (1.24 doesn't, 1.26
+    does) and aren't reported.
+  remediation: |
+    Update to Dagu 2.0.0 or later and set auth.mode to builtin or oidc. Look through the run
+    history for workflows you didn't start.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-126752
+  classification:
+    cwe-id: CWE-306
+  tags: cve,cve2026,dagu,quick-check
+http:
+- method: GET
+  path:
+    - "{{BaseURL}}/"
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ["\\bversion:\\s*\"v?(\\d+\\.\\d+\\.\\d+)\""]
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "CVE-2026-126752"
+      condition: and
+      dsl:
+        - "status_code == 200"
+        - "contains_all(body, 'function getConfig()', 'dagsDir:')"
+        - "regex('authMode:\\\\s*\"none\"', body)"
+        - "compare_versions(ver, '>= 1.23.0, < 2.0.0')"
