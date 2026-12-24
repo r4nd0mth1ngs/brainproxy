@@ -1838,7 +1838,8 @@ function Licenses() {
     <div className="detail">
       <h2>Open source licenses</h2>
       <p className="muted">
-        brainproxy is licensed under the Apache License 2.0 and builds on the work of these projects. Thank you to
+        brainproxy is made by Assertive Infosec, with L1ghtn1ng as an independent core contributor. Copyright 2026 r4nd0mth1ngs, Assertive Infosec Solutions Limited and contributors. It
+        is licensed under the Apache License 2.0 and builds on the work of these projects. Thank you to
         their authors and contributors.
       </p>
       <h3>Rules, checks and payloads</h3>

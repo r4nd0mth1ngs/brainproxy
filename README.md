@@ -499,4 +499,9 @@ brainproxy decode jwt eyJhbGciOi...
 
 ## License
 
-Apache 2.0.
+brainproxy is made by [Assertive Infosec](https://assertivesolutions.io), with
+[L1ghtn1ng](https://github.com/L1ghtn1ng) as an independent core contributor.
+Copyright 2026 r4nd0mth1ngs, Assertive Infosec Solutions Limited and contributors. Licensed under the
+[Apache License 2.0](LICENSE). If you redistribute it or a version you changed, keep the
+[NOTICE](NOTICE) file and the copyright notices, and say what you changed. The license doesn't
+cover the brainproxy and Assertive Infosec names and logos: give a fork its own.

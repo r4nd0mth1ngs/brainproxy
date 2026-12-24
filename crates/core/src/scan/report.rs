@@ -11,6 +11,7 @@ use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::about;
 use crate::error::{Error, Result};
 use crate::guard::ScopeSpec;
 use crate::provenance;
@@ -190,6 +191,8 @@ pub const MAX_AGENT_FALSE_POSITIVES: usize = 100;
 pub struct Tool {
     pub name: &'static str,
     pub version: &'static str,
+    pub vendor: &'static str,
+    pub url: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1031,7 +1034,7 @@ pub fn build(store: &Store, opts: &ReportOptions) -> Result<Report> {
     let mut report = Report {
         title: opts.title.clone().unwrap_or_else(|| "brainproxy security report".into()),
         generated,
-        tool: Tool { name: "brainproxy", version: env!("CARGO_PKG_VERSION") },
+        tool: Tool { name: about::NAME, version: env!("CARGO_PKG_VERSION"), vendor: about::MAKER, url: about::URL },
         scope: store.engagement().ok().flatten(),
         filters,
         summary: Summary {
@@ -1338,6 +1341,13 @@ fn evidence(store: &Store, id: i64, max: usize) -> Result<Option<(HttpRequest, O
 mod docx;
 #[path = "report_exports.rs"]
 mod exports;
+#[path = "report_pdf.rs"]
+mod pdf;
+
+/// A printed report with its title, author and what made it in the PDF's properties.
+pub fn pdf_with_properties(pdf: Vec<u8>, report: &Report) -> Vec<u8> {
+    pdf::with_properties(pdf, report)
+}
 
 /// The report as a Word document (DOCX).
 pub fn render_docx(report: &Report) -> Vec<u8> {
@@ -1821,6 +1831,9 @@ fn markdown(r: &Report) -> String {
         }
     }
     md_agent_false_positives(&mut s, r);
+    if !layout.no_credit {
+        let _ = writeln!(s, "---\n\nMade with [{}]({}) by {}.", r.tool.name, r.tool.url, r.tool.vendor);
+    }
     s
 }
 
@@ -2162,7 +2175,9 @@ fn html(r: &Report) -> String {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">\
          <meta name=\"referrer\" content=\"no-referrer\">\
+         <meta name=\"generator\" content=\"{}\">\
          <title>{}</title><style>{CSS}</style>{}</head><body><main>\n",
+        esc(&about::generator()),
         esc(&r.title),
         // Only #rrggbb, checked here too, so it can't leave the declaration.
         r.layout
@@ -2501,8 +2516,16 @@ fn html(r: &Report) -> String {
     }
 
     // ---- How to read it.
+    let credit = if layout.no_credit {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"muted\">Made with <a href=\"{}\" rel=\"noopener noreferrer\">{}</a> by {}.</p>\n",
+            r.tool.url, r.tool.name, r.tool.vendor
+        )
+    };
     if !layout.has(Section::About) {
-        s.push_str("</main></body></html>\n");
+        let _ = writeln!(s, "{credit}</main></body></html>");
         return s;
     }
     s.push_str(
@@ -2532,8 +2555,7 @@ fn html(r: &Report) -> String {
     if r.summary.redacted.is_some() {
         let _ = write!(s, " {}", esc(&redaction_text(r)));
     }
-    s.push_str("</p>\n");
-    s.push_str("</main></body></html>\n");
+    let _ = writeln!(s, "</p>\n{credit}</main></body></html>");
     s
 }
 
@@ -3168,7 +3190,8 @@ fn sarif(r: &Report) -> Value {
                 "name": r.tool.name,
                 "version": r.tool.version,
                 "semanticVersion": r.tool.version,
-                "informationUri": "https://github.com/r4nd0mth1ngs/brainproxy",
+                "organization": r.tool.vendor,
+                "informationUri": r.tool.url,
                 "rules": rules,
             }},
             "automationDetails": {"id": format!("brainproxy/{}", r.generated)},

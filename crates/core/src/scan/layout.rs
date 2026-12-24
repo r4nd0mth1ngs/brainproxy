@@ -28,7 +28,7 @@ pub(crate) fn migrate_v16(conn: &rusqlite::Connection) -> Result<()> {
 
 pub const PROFILE_COLUMNS: &[(&str, &str, &str)] = &[
     ("name", "TEXT", "Profile name (`report --profile NAME`)"),
-    ("layout", "TEXT", "JSON: preset, sections, company, accent, logo (a data: URI), since"),
+    ("layout", "TEXT", "JSON: preset, sections, company, accent, logo (a data: URI), since, no_credit"),
     ("updated", "TEXT", "UTC time it was last saved"),
 ];
 
@@ -151,6 +151,9 @@ pub struct Layout {
     /// For the retest section: changes from this day (YYYY-MM-DD) or time on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
+    /// Leave out the closing line that says what made the report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_credit: bool,
 }
 
 impl Layout {
@@ -231,6 +234,9 @@ impl Layout {
                 *mine = Some(v.clone()).filter(|v| !v.trim().is_empty());
             }
         }
+        if let Some(credit) = other.credit {
+            self.no_credit = !credit;
+        }
         self
     }
 }
@@ -244,6 +250,8 @@ pub struct LayoutArgs {
     pub logo: Option<String>,
     pub accent: Option<String>,
     pub since: Option<String>,
+    /// Whether the report ends with a line saying what made it.
+    pub credit: Option<bool>,
 }
 
 /// A logo file as a data URI, checked by its first bytes.

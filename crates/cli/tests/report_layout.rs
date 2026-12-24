@@ -148,12 +148,22 @@ fn layouts_profiles_cvss_and_word() {
     assert!(bare["layout"]["logo"].is_null(), "{bare}");
     ok(&project, &["report", "html", "--profile", "brand2", "--logo", "", "--output", &path("nologo.html")]);
     assert!(!read("nologo.html").contains("data:image/png;base64,"));
+    // The closing line can be left out, also by a profile; the file still names what made it.
+    let line = "by Assertive Infosec.</p>";
+    assert!(plain.contains(line) && md.contains(") by Assertive Infosec."));
+    ok(&project, &["report-profile", "save", "quiet", "--credit", "off"]);
+    ok(&project, &["report", "html", "--profile", "quiet", "--output", &path("quiet.html")]);
+    let quiet = read("quiet.html");
+    assert!(!quiet.contains(line) && quiet.contains("<meta name=\"generator\" content=\"brainproxy "));
+    ok(&project, &["report", "html", "--profile", "quiet", "--credit", "on", "--output", &path("loud.html")]);
+    assert!(read("loud.html").contains(line));
     ok(&project, &["report-profile", "remove", "dev"]);
 
     // Word: a zip holding the document; binary formats need a file.
     ok(&project, &["report", "docx", "--output", &path("r.docx")]);
     let docx = std::fs::read(dir.join("r.docx")).unwrap();
     assert!(docx.starts_with(b"PK\x03\x04") && docx.windows(17).any(|w| w == b"word/document.xml"));
+    assert!(docx.windows(17).any(|w| w == b"docProps/core.xml"));
     let (code, v) = run(&project, &["report", "docx"]);
     assert_eq!(code, 2, "{v}");
 

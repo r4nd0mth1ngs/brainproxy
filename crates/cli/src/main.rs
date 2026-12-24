@@ -53,7 +53,7 @@ use serde_json::{json, Value};
 use output::{body_value, Format, Out};
 
 #[derive(Parser)]
-#[command(name = "brainproxy", version, about = "AI-first, non-interactive web security testing toolkit")]
+#[command(name = "brainproxy", version, long_version = brainproxy_core::about::LONG_VERSION, about = "AI-first, non-interactive web security testing toolkit")]
 struct Cli {
     /// Project file (SQLite). Created on first use.
     #[arg(long, global = true, env = "BRAINPROXY_PROJECT", default_value = "brainproxy.bpdb")]

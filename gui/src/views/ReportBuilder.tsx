@@ -41,7 +41,7 @@ import {
 
 interface Profile {
   name: string;
-  layout: { preset?: Preset; sections?: string[]; company?: string; accent?: string; since?: string };
+  layout: { preset?: Preset; sections?: string[]; company?: string; accent?: string; since?: string; no_credit?: boolean };
 }
 
 export function ReportBuilder({ name, onClose }: { name: string; onClose: () => void }) {
@@ -294,6 +294,10 @@ export function ReportBuilder({ name, onClose }: { name: string; onClose: () => 
               </button>
             )}
           </div>
+          <label className="check" title="The file's properties name brainproxy either way">
+            <input type="checkbox" checked={spec.credit} onChange={(e) => set({ credit: e.target.checked })} /> End with
+            "Made with brainproxy by Assertive Infosec"
+          </label>
           <label>
             <span className="label">Format</span>
             <select className="input" value={spec.format} onChange={(e) => set({ format: e.target.value as ReportSpec["format"] })}>

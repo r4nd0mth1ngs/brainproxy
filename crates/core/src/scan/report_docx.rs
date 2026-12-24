@@ -10,6 +10,7 @@ use super::{
     narrative_heading, proof_of, rated_text, redaction_text, risk_title, short, shown_evidence, trail_text, Report,
     RetestRow, RISKS,
 };
+use crate::about;
 use crate::scan::layout::Section;
 
 /// XML text: escaped, and without the characters XML 1.0 can't hold (evidence may have them).
@@ -360,7 +361,33 @@ pub fn render(r: &Report) -> Vec<u8> {
              business logic), so a short or empty report doesn't prove a site is secure.",
         );
     }
-    package(&d.body)
+    if !r.layout.no_credit {
+        d.para("Subtitle", &format!("Made with {} by {} ({}).", r.tool.name, r.tool.vendor, r.tool.url));
+    }
+    package(&d.body, &core_properties(r), &app_properties(r))
+}
+
+/// The document's properties: title, author and what made it.
+fn core_properties(r: &Report) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>{}</dc:creator>\
+         <dc:description>Made with {}</dc:description></cp:coreProperties>",
+        x(&r.title),
+        x(r.layout.company.as_deref().unwrap_or(r.tool.name)),
+        x(&about::generator())
+    )
+}
+
+fn app_properties(r: &Report) -> String {
+    let company = r.layout.company.as_deref().map(|c| format!("<Company>{}</Company>", x(c))).unwrap_or_default();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">\
+         <Application>{}</Application>{company}</Properties>",
+        x(r.tool.name)
+    )
 }
 
 const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -381,14 +408,14 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </w:styles>"#;
 
 /// The document's parts, zipped.
-fn package(body: &str) -> Vec<u8> {
+fn package(body: &str, core: &str, app: &str) -> Vec<u8> {
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}\
          <w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" \
          w:left=\"1134\" w:header=\"567\" w:footer=\"567\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
     );
-    let parts: [(&str, &str); 5] = [
+    let parts: [(&str, &str); 7] = [
         (
             "[Content_Types].xml",
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -397,6 +424,8 @@ fn package(body: &str) -> Vec<u8> {
              <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
              <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
              <Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
+             <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>\
+             <Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>\
              </Types>",
         ),
         (
@@ -404,6 +433,8 @@ fn package(body: &str) -> Vec<u8> {
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
              <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
+             <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/>\
+             <Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"docProps/app.xml\"/>\
              </Relationships>",
         ),
         (
@@ -415,6 +446,8 @@ fn package(body: &str) -> Vec<u8> {
         ),
         ("word/styles.xml", STYLES),
         ("word/document.xml", &document),
+        ("docProps/core.xml", core),
+        ("docProps/app.xml", app),
     ];
     zip(&parts)
 }
@@ -504,7 +537,7 @@ pub(super) mod tests {
         d.heading(1, "XSS in <search> & \"more\"");
         d.code("GET /?q=<script>\u{1}\nHost: a");
         d.table(&["A"], &[vec!["x & y".into()]]);
-        let z = package(&d.body);
+        let z = package(&d.body, "<c/>", "<a/>");
         let parts = unzip(&z);
         let names: Vec<&str> = parts.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -514,7 +547,9 @@ pub(super) mod tests {
                 "_rels/.rels",
                 "word/_rels/document.xml.rels",
                 "word/styles.xml",
-                "word/document.xml"
+                "word/document.xml",
+                "docProps/core.xml",
+                "docProps/app.xml"
             ]
         );
         let doc = &parts[4].1;
@@ -522,6 +557,6 @@ pub(super) mod tests {
         assert!(doc.contains("GET /?q=&lt;script&gt;\u{fffd}</w:t><w:br/>"));
         assert!(!doc.contains('\u{1}') && doc.contains("x &amp; y"));
         // The same document gives the same bytes.
-        assert_eq!(package(&d.body), z);
+        assert_eq!(package(&d.body, "<c/>", "<a/>"), z);
     }
 }

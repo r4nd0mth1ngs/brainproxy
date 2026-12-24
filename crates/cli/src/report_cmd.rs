@@ -159,6 +159,16 @@ pub struct LayoutFlags {
     /// "" clears a profile's).
     #[arg(long, value_name = "DAY")]
     since: Option<String>,
+    /// The closing "Made with brainproxy" line (HTML, Markdown, PDF, DOCX): on (the default) or off.
+    /// The file's properties name brainproxy either way.
+    #[arg(long, value_enum)]
+    credit: Option<CreditArg>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CreditArg {
+    On,
+    Off,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -208,6 +218,7 @@ impl LayoutFlags {
             logo,
             accent: self.accent.clone(),
             since: self.since.clone(),
+            credit: self.credit.map(|c| c == CreditArg::On),
         })
     }
 }
@@ -445,7 +456,8 @@ pub fn report(project: &Path, a: ReportArgs, out: &Out) -> Result<(), Error> {
             (KindArg::Pdf, Some(browser)) => {
                 let html = report::render_print_html(&r);
                 let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(Error::Io)?;
-                rt.block_on(brainproxy_core::browser_crawl::print_pdf(&browser, &html))?
+                let pdf = rt.block_on(brainproxy_core::browser_crawl::print_pdf(&browser, &html))?;
+                report::pdf_with_properties(pdf, &r)
             }
             (KindArg::Docx, _) => report::render_docx(&r),
             _ => report::render(&r, kind).into_bytes(),

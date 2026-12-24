@@ -37,7 +37,7 @@ test("branding travels as single arguments, a bad colour doesn't", () => {
   const spec = { ...DEFAULT_SPEC, company: " Acme --x ", accent: "#0a7cff", logo: "/tmp/logo.png", since: "2026-11-01", profile: "board" as string | null, title: "Q4" };
   assert.deepEqual(reportCommand(spec, "/tmp/r.pdf"), [
     "report", "html", "--profile=board", "--preset", "technical", "--company=Acme --x", "--accent=#0a7cff", "--logo=/tmp/logo.png",
-    "--since=2026-11-01", "--limit=500", "--title=Q4", "--output", "/tmp/r.pdf", "--force",
+    "--since=2026-11-01", "--credit=on", "--limit=500", "--title=Q4", "--output", "/tmp/r.pdf", "--force",
   ]);
   assert.ok(!layoutArgs({ ...DEFAULT_SPEC, accent: "red" }).some((a) => a.startsWith("--accent")));
   assert.equal(specProblem({ ...DEFAULT_SPEC, accent: "red" }), "The colour must be #rrggbb.");
@@ -62,7 +62,9 @@ test("a saved layout fills the choices", () => {
 
 test("over a profile, emptied fields clear it; without one, they're left out", () => {
   const over = { ...DEFAULT_SPEC, profile: "board", logo: "" };
-  assert.deepEqual(layoutArgs(over), ["--profile=board", "--preset", "technical", "--company=", "--accent=", "--logo=", "--since="]);
+  assert.deepEqual(layoutArgs(over), ["--profile=board", "--preset", "technical", "--company=", "--accent=", "--logo=", "--since=", "--credit=on"]);
+  assert.deepEqual(layoutArgs({ ...DEFAULT_SPEC, credit: false }), ["--preset", "technical", "--credit=off"]);
+  assert.equal(specFromProfile("board", { no_credit: true }, DEFAULT_SPEC).credit, false);
   assert.deepEqual(layoutArgs({ ...DEFAULT_SPEC, logo: "" }), ["--preset", "technical"]);
   // Evidence brings the issue sections, which then stay.
   assert.deepEqual(toggleSection(["list"], "evidence"), ["list", "evidence", "issues"]);

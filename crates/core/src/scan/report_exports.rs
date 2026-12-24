@@ -96,7 +96,8 @@ pub fn junit(r: &Report) -> String {
     let total: usize = r.alerts.iter().map(|g| g.instances.len()).sum();
     let failing = rows(r).filter(|(_, i)| active(&i.state)).count();
     let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"{}\" tests=\"{total}\" failures=\"{failing}\">\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- {} -->\n<testsuites name=\"{}\" tests=\"{total}\" failures=\"{failing}\">\n",
+        xml(&crate::about::generator()),
         xml(&r.title)
     );
     for g in &r.alerts {

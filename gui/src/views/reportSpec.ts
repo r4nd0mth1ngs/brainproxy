@@ -87,6 +87,8 @@ export interface ReportSpec {
   logo: string | null;
   /** YYYY-MM-DD for the retest section, or "". */
   since: string;
+  /** End with the "Made with brainproxy" line. */
+  credit: boolean;
   format: Format;
   /** The saved profile this started from. */
   profile: string | null;
@@ -111,6 +113,7 @@ export const DEFAULT_SPEC: ReportSpec = {
   accent: "",
   logo: null,
   since: "",
+  credit: true,
   format: "html",
   profile: null,
   title: "",
@@ -167,6 +170,7 @@ export function layoutArgs(spec: ReportSpec, withProfile = true): string[] {
   else if (base) out.push("--accent=");
   if (spec.logo || (spec.logo === "" && base)) out.push(`--logo=${spec.logo}`);
   if (spec.since || base) out.push(`--since=${spec.since}`);
+  if (!spec.credit || base) out.push(`--credit=${spec.credit ? "on" : "off"}`);
   return out;
 }
 
@@ -200,7 +204,7 @@ export function toggleSection(sections: string[], id: string): string[] {
 }
 
 /** The choices a saved layout makes. */
-export function specFromProfile(name: string, layout: { preset?: Preset; sections?: string[]; company?: string; accent?: string; since?: string }, base: ReportSpec): ReportSpec {
+export function specFromProfile(name: string, layout: { preset?: Preset; sections?: string[]; company?: string; accent?: string; since?: string; no_credit?: boolean }, base: ReportSpec): ReportSpec {
   const preset = layout.preset ?? "technical";
   return {
     ...base,
@@ -210,6 +214,7 @@ export function specFromProfile(name: string, layout: { preset?: Preset; section
     company: layout.company ?? "",
     accent: layout.accent ?? "",
     since: layout.since ?? "",
+    credit: !layout.no_credit,
     logo: null,
   };
 }

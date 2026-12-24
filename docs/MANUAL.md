@@ -3738,7 +3738,9 @@ confirmed,accepted_risk`); the states it leaves out are still counted at the top
 Branding: `--company NAME` on the cover, `--accent #rrggbb` for the cover and headings,
 `--logo FILE` (PNG, JPEG, GIF or WebP, at most 256 KiB, embedded; SVG is refused because it
 can carry script). Through MCP `--logo` reads no file: save the logo in a profile from a
-terminal or the app.
+terminal or the app. HTML, Markdown, PDF and Word reports end with "Made with brainproxy by
+Assertive Infosec"; `--credit off` leaves that line out (`--credit on` brings it back over a
+profile that has it off).
 
 `report-profile save NAME [layout flags]` keeps a layout in the project (`report-profile
 list | show | remove`; `--from PROFILE` saves on top of another, keeping its logo). Through
@@ -3752,7 +3754,10 @@ Formats: `pdf` prints the HTML report in a headless Chromium (the one `browser l
 nothing is fetched while it prints), and `docx` writes a Word document with the same
 sections as headings, tables and code paragraphs, for consultancies that edit and restyle
 the deliverable. Both need `--output`. The logo goes on the HTML and PDF cover, not in
-the Word document.
+the Word document. The file's own properties give the report's title, the company as its
+author, and brainproxy with its version, maker and address as what made it, whatever `--credit`
+says: PDF and Word document properties, the HTML `generator` tag, a comment in JUnit, `tool`
+in JSON (`name`, `version`, `vendor`, `url`) and `tool.driver` in SARIF.
 
 CVSS 4.0: `findings issue cvss ISSUE 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N'`
 rates an issue ("" removes it). The score follows FIRST's method (the macrovector table of
