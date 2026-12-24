@@ -25,4 +25,5 @@ else
     fi
 fi
 python3 -q scripts/test_zap_drift.py
+python3 -q scripts/test_version_feed.py
 echo "checks passed"

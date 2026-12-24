@@ -64,6 +64,7 @@ jobs:
       # nextest doesn't run doctests.
       - run: cargo test --doc
       - run: python3 scripts/test_zap_drift.py
+      - run: python3 scripts/test_version_feed.py
         if: runner.os == 'Linux'
 
   static:

@@ -36,7 +36,7 @@
     "ServerSideVersionScanRule": {
       "addon": "pscanrules",
       "generator": "scripts/version_feed.py",
-      "commit": "c065a2e6094bf2c1125ad4d0274c7147a7a851e1",
+      "commit": "0e7a6c3ae6eb5c8485f5e5f9b88e1fc8e393ccb9",
       "data": [
         "addOns/pscanrules/src/main/resources/org/zaproxy/zap/extension/pscanrules/resources/php-known-vulnerabilities.json",
         "addOns/pscanrules/src/main/resources/org/zaproxy/zap/extension/pscanrules/resources/apache-known-vulnerabilities.json",

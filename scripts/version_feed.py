@@ -15,7 +15,9 @@ is at low confidence and reports versions the header marks as a distribution pac
 usually has fixes backported,
 as ZAP does. CVEs that brainproxy's own rule 100001 (PHP2Shell) already reports are left
 out. Unlike ZAP, versions without a patch number (PHP/8.2) aren't matched: ZAP reports
-those at low risk, and they match nearly every advisory. ZAP looks for the distribution
+those at low risk, and they match nearly every advisory. Also unlike ZAP, a PHP branch that
+was still getting fixes isn't assumed to be affected by an advisory that leaves it out
+(`settle_assumed`). ZAP looks for the distribution
 in the header that has the version; here it is the header line that has it.
 
 After running it, sign the feed: brainproxy checks feed sign feed --key <key>
@@ -42,6 +44,8 @@ PRODUCTS = {
         # Reported by the built-in PHP2Shell rule (100001) with more specific advice.
         "covered": {"CVE-2026-109618", "CVE-2026-109619"},
         "assumed": "assumed: branch not covered by the advisory",
+        # Fixes go to every supported branch, so a branch left out is one that isn't affected.
+        "branches": True,
         "remediation": [
             "Upgrade PHP to a supported version that includes the fixes for the listed",
             "vulnerabilities. Also stop the server disclosing the PHP version: set",
@@ -104,6 +108,41 @@ def load(name, args):
     pin = sync.get("feed_rules", {}).get("ServerSideVersionScanRule", {}).get("commit", sync["commit"])
     url = f"https://raw.githubusercontent.com/{repo}/{pin}/{RESOURCES}{name}"
     return json.loads(subprocess.run(["curl", "-fsSL", "--max-time", "30", url], check=True, capture_output=True).stdout)
+
+
+def branch(version):
+    return tuple(int(n) for n in version.split(".")[:2])
+
+
+def settle_assumed(vulns):
+    """Drop the branches an advisory's assumed range covers though PHP was still fixing them.
+
+    ZAP assumes every branch below the lowest one an advisory lists is affected. That is all
+    there is to go on for a branch that had reached its end of life. But a branch that got
+    a security fix on the day the advisory came out, or later, was still supported, and PHP
+    would have listed it. Leaving it out means the flaw came in after it, so older branches
+    aren't affected either. Without this, a fully patched PHP 8.4 is reported for every flaw
+    that only 8.5 has.
+    """
+    fixes = [
+        (branch(r["fixed"]), v["published"])
+        for v in vulns
+        if v.get("published")
+        for r in v["affected"]
+        if r.get("fixed")
+    ]
+    out = []
+    for v in vulns:
+        affected = []
+        for r in v["affected"]:
+            if r.get("assumed") and r["introduced"] == "0" and r.get("fixed") and v.get("published"):
+                own = branch(r["fixed"])
+                # `published` is an ISO date, so it compares as text.
+                if any(b < own and day >= v["published"] for b, day in fixes):
+                    r = {"introduced": f"{own[0]}.{own[1]}.0", "fixed": r["fixed"]}
+            affected.append(r)
+        out.append({**v, "affected": affected})
+    return out
 
 
 def constraint(rng):
@@ -227,7 +266,10 @@ def render(key, band, distribution, vulns, updated):
 def generate(key, args):
     p = PRODUCTS[key]
     data = load(p["data"], args)
-    vulns = [v for v in data["vulnerabilities"] if v["cve"] not in p["covered"]]
+    vulns = data["vulnerabilities"]
+    if p.get("branches"):
+        vulns = settle_assumed(vulns)
+    vulns = [v for v in vulns if v["cve"] not in p["covered"]]
     unknown = {v["severity"] for v in vulns} - set(BANDS)
     if unknown:
         raise SystemExit(f"{key}: unknown severities {unknown}")
