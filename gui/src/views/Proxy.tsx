@@ -47,7 +47,7 @@ import {
   type SearchQuery,
   type TrafficFilter,
 } from "./trafficFilter";
-import { highlightArgs, isMutationRequest, REFUSED_HINT, scanArgs, scanBlocker, scanConfirm, withHighlight, type HistoryPick } from "./trafficActions";
+import { highlightArgs, isMutationRequest, paramsArgs, paramsConfirm, REFUSED_HINT, scanArgs, scanBlocker, scanConfirm, withHighlight, type HistoryPick } from "./trafficActions";
 import { EventStreams } from "./EventStreams";
 import { ruleEditNote, scriptStop } from "./matchReplace.ts";
 import { WebSockets } from "./WebSockets";
@@ -168,7 +168,7 @@ const COLUMNS: Column<HistoryItem>[] = [
   },
 ];
 
-const SOURCES = ["proxy", "send", "crawl", "crawl-browser", "fuzz", "scan", "import", "auth", "race", "ws"];
+const SOURCES = ["proxy", "send", "crawl", "crawl-browser", "fuzz", "params", "scan", "import", "auth", "race", "ws"];
 
 const PLACEHOLDER: Record<SearchMode, string> = {
   text: "Filter: URL, title, or method",
@@ -433,6 +433,18 @@ function History({ active }: { active: boolean }) {
     }
   };
 
+  const mineParams = async (pick: HistoryPick) => {
+    const picked = await withMutation(pick);
+    const q = paramsConfirm(picked);
+    if (!(await confirm(q.title, q.message, q.ok, q.cancel))) return;
+    try {
+      const d = await run<{ job: number }>(paramsArgs(picked));
+      app.toast(`Looking for hidden parameters (job ${d.job}). Click to follow it in Scans.`, "info", () => app.showJob(d.job));
+    } catch (e: any) {
+      app.toast(e.message, "error");
+    }
+  };
+
   // A note or tag edit can change which rows a query on notes or tags matches, also for rows
   // searched already: search again from the start. (Edits made elsewhere show on the next query.)
   const rerunQuery = () => {
@@ -486,6 +498,7 @@ function History({ active }: { active: boolean }) {
       { label: "Create finding…", action: () => app.newFinding({ url: r.url, method: r.method, history: [r.id] }) },
       "-",
       { label: "Scan this request…", action: () => scan(pick), disabled: !!noScan, hint: noScan ?? undefined },
+      { label: "Find hidden parameters…", action: () => mineParams(pick), disabled: !!noScan, hint: noScan ?? undefined },
       { label: "Test access control…", action: () => withMutation(pick).then((p) => app.sendToAccess([p])), disabled: refused, hint: refused ? REFUSED_HINT : undefined },
       "-",
       { label: "CSRF proof of concept…", action: () => setPoc({ kind: "csrf", source: { historyId: r.id } }) },

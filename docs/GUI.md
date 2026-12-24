@@ -407,7 +407,7 @@ Cross-tool actions go through `store.tsx`: `sendToRepeater`, `sendToFuzzer`,
 `sendToComparer` (right-click a history row, or buttons in Intercept and Findings),
 `sendToAccess` (Traffic's *Test access control…*: Access opens its new-run form set to those
 history ids) and `showJob` (opens Scans › Tasks on a job, e.g. from the toast after Traffic's
-*Scan this request…*). The arguments, which rows can be scanned (not one with no response),
+*Scan this request…* or *Find hidden parameters…*, which runs `params --history-id`). The arguments, which rows can be scanned (not one with no response),
 and the questions asked before a scan or before Access replays a POST, a GraphQL mutation
 (read from the recorded request, as the scanner reads it; a persisted query sent without its
 document counts as one, and so does a compressed body at a GraphQL endpoint, which the view

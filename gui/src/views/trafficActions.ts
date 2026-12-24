@@ -338,6 +338,27 @@ export function scanConfirm(picks: HistoryPick[], d: ScanDefaults): { title: str
   };
 }
 
+/**
+ * `params` on a recorded request, in the background: guesses the parameters, headers and cookies
+ * it reads that nothing shows.
+ */
+export function paramsArgs(pick: HistoryPick): string[] {
+  return ["params", "--history-id", String(pick.id), "--background"];
+}
+
+/** The question asked first: it sends the request a few hundred times, so one that changes data does so each time. */
+export function paramsConfirm(pick: HistoryPick): { title: string; message: string; ok: string; cancel: string } {
+  const kinds = changeKinds([pick]);
+  const change = kinds.length ? ` It is a ${kinds[0]}: whatever it changes or creates, it does every time.` : "";
+  const logout = isLogout(pick) ? " It looks like a logout: sending it again can end the session it was recorded with." : "";
+  return {
+    title: "Find hidden parameters?",
+    message: `This sends ${pick.method.toUpperCase()} ${pick.url} a few hundred times with guessed parameter, header and cookie names, and compares the answers.${change}${logout} Every request stays inside the engagement scope.`,
+    ok: "Start",
+    cancel: "Cancel",
+  };
+}
+
 /** What a row needs for the actions here: its status, and the proxy's error if any. */
 export interface HistoryRow {
   status: number | null;

@@ -29,6 +29,15 @@ Only use it against systems you are authorized to test.
   CVE check doesn't wait for a new app version. One-click **CVE quick checks** run one of
   them on your sites, such as the Brotli decoder bug CVE-2026-111497. PHP2Shell
   (CVE-2026-109618, CVE-2026-109619) has its own built-in check.
+- **Quick checks for what is exploited now.** Checks for current vulnerabilities, from vCenter,
+  Exchange and SharePoint to WordPress plugins and AI servers, have their own tab in Scans and
+  run in every full scan. They come with the feed. Most compare a version or look for an open
+  page, and none exploits the flaw.
+- **Hidden parameters.** `params` finds the parameters, headers and cookies a page reads that
+  nothing shows, confirms each beside a made-up name, and says when a cache would serve the
+  effect to others. It tries the names the site itself uses first.
+- **Endpoints in scripts.** `endpoints` lists the API calls in the site's recorded scripts and
+  source maps, with their methods and fields, and which of them nothing has requested yet.
 - **Passive checks.** Feed and local checks with `scope: passive` look at the traffic you
   record and send nothing, next to the built-in passive rules.
 - **Environments.** Named sets of variables (`{{host}}`, `{{token}}`) for Replay, the

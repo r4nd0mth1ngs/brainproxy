@@ -10,6 +10,7 @@ mod checks_cmd;
 mod compare_cmd;
 mod connection_cmd;
 mod crawl_cmd;
+mod endpoints_cmd;
 mod engagement_cmd;
 mod environment_cmd;
 mod filters_cmd;
@@ -20,6 +21,7 @@ mod jobs_cmd;
 mod mcp;
 mod oob_cmd;
 mod output;
+mod params_cmd;
 mod poc_cmd;
 mod policy_cmd;
 mod process;
@@ -175,6 +177,14 @@ enum Cmd {
     /// Intruder-style fuzzing: payload positions, four attack modes, grep/extract, outlier summary.
     #[command(subcommand)]
     Fuzz(fuzz_cmd::FuzzCmd),
+
+    /// Find the parameters, headers and cookies a page reads that the site doesn't show, and those a
+    /// cache ignores (web cache poisoning).
+    Params(Box<params_cmd::ParamsArgs>),
+
+    /// List the API endpoints the site's recorded scripts and source maps mention, with the methods and
+    /// fields the code uses, and which nothing has requested yet. Sends nothing.
+    Endpoints(endpoints_cmd::EndpointsArgs),
 
     /// Spider a site: links, forms, redirects, robots.txt, sitemap.xml. Results go to history.
     Crawl(crawl_cmd::CrawlArgs),
@@ -626,6 +636,8 @@ fn command_name(cmd: &Cmd) -> String {
         },
         Cmd::Environment(c) => c.name(),
         Cmd::Scan(_) => "scan",
+        Cmd::Params(_) => "params",
+        Cmd::Endpoints(_) => "endpoints",
         Cmd::Crawl(_) => "crawl",
         Cmd::Import(c) => match c {
             import_cmd::ImportCmd::Api(_) => "import api",
@@ -774,6 +786,8 @@ fn run(cli: Cli, out: &Out) -> Result<(), Error> {
         Cmd::Ws(cmd) => ws_cmd::ws(&cli.project, cmd, out)?,
         Cmd::Sse(cmd) => sse_cmd::sse(&cli.project, cmd, out)?,
         Cmd::Scan(cmd) => scan_cmd::scan(&cli.project, &proxy_cmd::resolve_home(cli.home), cmd, out)?,
+        Cmd::Params(args) => params_cmd::params(&cli.project, &proxy_cmd::resolve_home(cli.home), *args, out)?,
+        Cmd::Endpoints(args) => endpoints_cmd::endpoints(&cli.project, args, out)?,
         Cmd::Crawl(args) => crawl_cmd::crawl(&cli.project, &proxy_cmd::resolve_home(cli.home), args, out)?,
         Cmd::Import(cmd) => import_cmd::import(&cli.project, &proxy_cmd::resolve_home(cli.home), cmd, out)?,
         Cmd::Job(cmd) => jobs_cmd::job(&cli.project, cmd, out)?,

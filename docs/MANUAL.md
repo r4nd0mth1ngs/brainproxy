@@ -490,6 +490,8 @@ The sidebar groups the tools by what you are doing.
     palette for the selected row) write a page that sends the request from a visitor's
     browser, or frames its URL under a decoy (see
     [Proof-of-concept pages](#proof-of-concept-pages-poc)). The dialog shows the page's HTML as text (the app never renders it) with what the page can't do as the request did, and has **Copy**, **Save…**, and **Open in browser…**, which writes it to the temporary folder and opens it after a confirmation, since opening it sends the request from your browser outside brainproxy's scope checks.
+  - **Find hidden parameters…** asks first, then guesses the parameters, headers and cookies the
+    request reads that nothing shows, in the background (see [Hidden parameters](#hidden-parameters-params)).
   - **Scan this request…** asks first, naming the request, then runs an active scan of that
     request in the background (`scan active --history-id`, medium strength). Once the Nuclei
     templates are downloaded, those of high severity and up also run against its site, and
@@ -1416,7 +1418,7 @@ byte, side by side or unified.
 
 Every app action is a command; `--format json` (the default when output isn't a terminal)
 gives one JSON object per call, with `ok`, the command, and `data` or an `error` with a
-`kind`. `brainproxy capabilities` describes all 216 commands, their flags, and exit codes.
+`kind`. `brainproxy capabilities` describes all 218 commands, their flags, and exit codes.
 
 When a command's output can contain anything from the target (bodies, headers, page
 titles, out-of-band interactions, finding evidence), the object also has
@@ -3205,6 +3207,52 @@ and targets that want a JWT you choose the claims of:
   `--totp-secret-env`) must start with `BRAINPROXY_SECRET_`, and `auth oauth authorize` doesn't open a
   browser.
 
+### Hidden parameters (`params`)
+`params` finds the query and body parameters, headers and cookies a page reads that nothing on the
+site shows.
+
+```bash
+brainproxy params --url https://shop.test/search
+brainproxy params --history-id 42 --auth alice --in query,body --background
+brainproxy params --url https://shop.test/ --in header -w list:X-Forwarded-Host,X-Original-URL
+```
+
+- **How it decides.** Many names go in one request, each with a random value of its own. Responses
+  are compared with those to made-up names, so a page that shows its URL back, or differs each
+  time, isn't a find. A value that comes back names its parameter; any other change halves the batch
+  until one name is left. A second round gives every name `1` (`true` in JSON), for switches such as
+  `debug` and `isAdmin`. Each find is confirmed alone, twice, beside a made-up name.
+- **Names.** First those the project's history has for the host (parameters, JSON keys, form fields;
+  `--no-site-names` leaves them out), then the built-in `parameters` and `headers` lists, or yours
+  with `-w`. Names that sound destructive (`delete`, `logout`, `reset`) are counted in
+  `names_left_out` and not sent without `--allow-destructive`.
+- **Result.** `found` has each name with its `place`, `effects`, `reflected` and `evidence`, and the
+  `history_id` to scan with `scan active --history-id`. `blocked` has the names that got the request
+  refused (403, 406, ...), which is usually a filter. `unsure` has those the page was too restless to
+  confirm. `places` says what was done where.
+- **Caches.** Each GET and HEAD has a random query parameter, so a cache keeps the guesses under URLs
+  nobody else asks for. `unkeyed: true` means a cache served the find's effect to a request without
+  it, which is web cache poisoning when the effect is harmful. Where a cache ignores the query string
+  (`cache.ignores_query`), other visitors could be served the guesses, so nothing is mined. A cache
+  that ignores it and sends no header that says so can't be told apart.
+- **What it sends.** About 250 requests by default, 3000 at most (`--max-requests`), all in history.
+  The request is repeated as it is: a POST that creates something creates it each time. A 429 or 503
+  is waited out. The session is applied as for the fuzzer; match-and-replace rules aren't.
+
+### Endpoints in scripts (`endpoints`)
+`endpoints` lists what the site's recorded scripts call, and what nothing has requested yet. It sends
+nothing: browse the site through the proxy or `crawl` it first.
+
+```bash
+brainproxy endpoints --unrequested
+```
+
+It reads script files, inline scripts and the original files in source maps (`.js.map`, once
+requested). Each endpoint has its `method`, its `url` (`{x}` stands for a value the script puts in),
+the query and body fields the code sends (`params`), whether it was `requested` and with what
+`status`, and where it was `found_in`. Paths in a script from another host are taken as the page's
+that loaded it. Hosts the engagement scope doesn't list are only named, in `out_of_scope_hosts`.
+
 ### Findings found by hand (`findings add`)
 
 `findings add` records an issue you found yourself, with source `manual`. It sends nothing.
@@ -3350,7 +3398,7 @@ Every request brainproxy puts on the wire leaves a history row, whatever happens
 - The document fetches of `import` and `scan active --api` (with `--graphql`, the
   introspection) are recorded the same way: a row just before the request goes out, completed
   with the response or the failure.
-- So are the requests of `crawl` (source `crawl`), `crawl --browser` (`crawl-browser`),
+- So are the requests of `params` (source `params`), `crawl` (`crawl`), `crawl --browser` (`crawl-browser`),
   `authz run` and its live mode (`authz`, the baseline's second copy too), `fuzz run` with
   `--store all`, the default (`fuzz`), and `scan active` (`scan`): the page `--url` fetches,
   and every request a rule or a `--checks` template sends, finding or not. A killed run leaves

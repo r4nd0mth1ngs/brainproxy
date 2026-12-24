@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accessConfirm, authzOptIns, changeKinds, definesMutation, graphqlDocuments, highlightArgs, isLogout, isMutationRequest, scanArgs, scanBlocker, scanConfirm, scanOptIns, siteMapScanArgs, unsafeMethods, withHighlight, type HistoryPick } from "./trafficActions.ts";
+import { accessConfirm, authzOptIns, changeKinds, definesMutation, graphqlDocuments, highlightArgs, isLogout, isMutationRequest, paramsArgs, paramsConfirm, scanArgs, scanBlocker, scanConfirm, scanOptIns, siteMapScanArgs, unsafeMethods, withHighlight, type HistoryPick } from "./trafficActions.ts";
 import { isRefused } from "./trafficFilter.ts";
 
 const get: HistoryPick = { id: 7, method: "GET", url: "https://shop.test/search?q=x" };
@@ -10,6 +10,13 @@ const off = { nuclei: false };
 test("methods that can change data", () => {
   assert.deepEqual(unsafeMethods([get, { ...get, method: "HEAD" }, { ...get, method: "options" }]), []);
   assert.deepEqual(unsafeMethods([get, post, { ...post, id: 10 }, { ...post, method: "DELETE" }]), ["POST", "DELETE"]);
+});
+
+test("finding hidden parameters says what sending the request again does", () => {
+  assert.deepEqual(paramsArgs(get), ["params", "--history-id", "7", "--background"]);
+  assert.doesNotMatch(paramsConfirm(get).message, /changes or creates|logout/);
+  assert.match(paramsConfirm(post).message, /POST: whatever it changes or creates, it does every time/);
+  assert.match(paramsConfirm({ ...get, url: "https://shop.test/logout" }).message, /looks like a logout/);
 });
 
 test("a scan from Traffic uses the Scans view's defaults", () => {

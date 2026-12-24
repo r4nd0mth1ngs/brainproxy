@@ -347,14 +347,14 @@ fn text_summary(s: &Value) -> String {
 /// A payload source as it is loaded: through MCP a `file:PATH` names the file it resolves to
 /// inside the project's folder, and one elsewhere is refused (see
 /// [`crate::mcp::local_document`]), as each line goes on the wire and into history.
-fn payload_source(project: &Path, spec: &str) -> Result<String, Error> {
+pub(crate) fn payload_source(project: &Path, flag: &str, spec: &str) -> Result<String, Error> {
     let Some(path) = fuzz::source_file(spec) else { return Ok(spec.to_string()) };
     let kind = &spec[..spec.len() - path.len()];
     Ok(format!(
         "{kind}{}",
         crate::mcp::local_file_arg(
             project,
-            &format!("--payloads {kind}"),
+            &format!("{flag} {kind}"),
             path,
             "pass the payloads on stdin (file:-), or use list:, range: or wordlist:",
         )?
@@ -382,7 +382,7 @@ fn run(project: &Path, home: &Path, mut args: RunArgs, out: &Out) -> Result<(), 
     args.req.resolve_file(project)?;
     let mut payload_specs = Vec::with_capacity(args.payloads.len());
     for spec in &args.payloads {
-        payload_specs.push(payload_source(project, spec)?);
+        payload_specs.push(payload_source(project, "--payloads", spec)?);
     }
     if let Some(why) = args.resume.then(|| not_resumable(&payload_specs)).flatten() {
         return Err(Error::Conflict(format!("this run can't be resumed: {why}")));
@@ -889,7 +889,7 @@ fn resume(project: &Path, home: &Path, run: i64, out: &Out) -> Result<(), Error>
     }
     let mut resolved = Vec::new();
     for spec in &payloads {
-        resolved.push(payload_source(project, spec)?);
+        resolved.push(payload_source(project, "--payloads", spec)?);
     }
     check_hashes(run, &payload_hashes(&resolved, Some(Path::new(cwd)))?, config)?;
 

@@ -673,6 +673,8 @@ const HINTS: &[(&str, Hints)] = &[
     ("fuzz pause", SET),
     // A stopped run relaunched sends what it hadn't yet.
     ("fuzz resume", NET),
+    ("params", NET),
+    ("endpoints", READ),
     ("crawl", NET),
     ("import api", NET),
     ("import openapi", NET),
@@ -1675,6 +1677,8 @@ mod tests {
             "import openapi --source",
             "import postman --source",
             "intercept forward --file",
+            "params --file",
+            "params --wordlist",
             "scan active --api",
             "scan active --checks",
             "scan active --environment",
@@ -1729,6 +1733,7 @@ mod tests {
             // An environment's name (`environment list`), where others take a Postman file.
             "send --environment",
             "fuzz run --environment",
+            "params --environment",
             "rules test --environment",
             "environment set --environment",
             "environment unset --environment",
@@ -1790,6 +1795,7 @@ mod tests {
             "also",
             "browser",
             "selectors",
+            "wordlist",
         ];
         let mut found = Vec::new();
         leaves(&crate::Cli::command(), &mut Vec::new(), &mut |path, c| {

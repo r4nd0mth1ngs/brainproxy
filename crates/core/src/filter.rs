@@ -70,7 +70,7 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("length", "Decoded response body length in bytes"),
     ("duration", "Round-trip time in milliseconds"),
     ("time", "When it was recorded (UTC ISO-8601); time:2026-11-08 is that day"),
-    ("source", "Tool that recorded it: proxy, send, race, fuzz, scan, crawl, crawl-browser, import, ws"),
+    ("source", "Tool that recorded it: proxy, send, race, fuzz, params, scan, crawl, crawl-browser, import, ws"),
     ("origin", "Who started the recording process: gui, cli, mcp, or unknown"),
     ("title", "HTML <title>"),
     ("type", "Response Content-Type"),

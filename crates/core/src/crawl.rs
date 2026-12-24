@@ -728,7 +728,7 @@ fn fallback_probe(seed: &Url) -> Option<Url> {
 }
 
 /// Identifies a body exactly; a catch-all page that echoes the path or a nonce isn't caught.
-fn body_hash(body: &[u8]) -> u64 {
+pub(crate) fn body_hash(body: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     body.hash(&mut h);
@@ -824,52 +824,8 @@ fn extract(page: &Url, headers: &[(String, String)], body: &[u8], forms: bool) -
         // Template literals, as compiled apps write their API calls (`/api/users/${id}`): each
         // `${…}` becomes a placeholder, filled in like `{id}`.
         let (text, interpolated) = interpolate(&text);
-        let bases = base_paths(&text);
-        // Quoted absolute paths in scripts, e.g. fetch("/api/items"), also after a base URL
-        // interpolated first (`${this.host}/rest/items`), which is where Angular services keep
-        // theirs. A concatenated base (`host + "/api/x"`) leaves the path quoted on its own.
-        static PATHS: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r#"["'`]((?:\{x\})*)(/[A-Za-z0-9_\-./{}:~%]{1,150}(?:\?[^"'`\s]{0,200})?)["'`]"#).unwrap()
-        });
-        for c in PATHS.captures_iter(&text) {
-            let (Some(whole), Some(lead)) = (c.get(0), c.get(1)) else { continue };
-            let path = &c[2];
-            // Minified code joins anything with "/" (`${a}/${b}`, `len + "/160"`, a parse
-            // table's `O'/SQ` between two different quote characters): only a path with a word
-            // in it, quoted alike at both ends, with a query of `name=value` pairs, is taken.
-            let quoted_alike = whole.as_str().bytes().next() == whole.as_str().bytes().last();
-            let query_ok = path.split_once('?').is_none_or(|(_, q)| {
-                q.is_empty() || q.split('&').all(|p| p.contains('=') && !p.contains(['<', '>', '!', '?']))
-            });
-            if path.starts_with("//")
-                || !has_word(path)
-                || !quoted_alike
-                || !query_ok
-                || string_argument(&text, whole.start())
-            {
-                continue;
-            }
-            // The base before it: interpolated (`${this.host}/x`) or concatenated
-            // (`this.host + "/x"`). When the script sets that base to a URL with a path of its
-            // own (`host = hostServer + "/rest/products"`), the path goes under it.
-            let base = match lead.as_str() {
-                "" => concatenated_base(&text, whole.start()),
-                "{x}" => interpolated.binary_search_by_key(&lead.start(), |(at, _)| *at).ok().and_then(|i| {
-                    let name = interpolated[i].1.trim().strip_prefix("this.")?;
-                    Some(name.to_string())
-                }),
-                _ => None,
-            };
-            let joined = match base.and_then(|name| base_path(&bases, &name, whole.start())) {
-                Some(b) => format!("{}{path}", b.trim_end_matches('/')),
-                // A path that starts with another value (`${this.host}/${id}/reviews`) under an
-                // unknown base: where it goes isn't known.
-                None if !lead.as_str().is_empty() && path.starts_with("/{x}") => continue,
-                None => path.to_string(),
-            };
-            if let Ok(u) = page.join(&joined) {
-                out.push(Found { hint: method_hint(&text, whole.range()), ..Found::get(&u, true) });
-            }
+        for (u, _, hint) in script_paths(page, &text, &interpolated) {
+            out.push(Found { hint, ..Found::get(&u, true) });
         }
         chunk_links(page, &text, &mut out);
         return out;
@@ -916,12 +872,71 @@ fn extract(page: &Url, headers: &[(String, String)], body: &[u8], forms: bool) -
     out
 }
 
+/// The paths a script calls: each with where it stands (quotes included) in `text`, which is the
+/// script after [`interpolate`], and the method it is called with when that isn't GET.
+pub(crate) fn script_paths(
+    page: &Url,
+    text: &str,
+    interpolated: &[(usize, String)],
+) -> Vec<(Url, std::ops::Range<usize>, Option<&'static str>)> {
+    let mut out = Vec::new();
+    let bases = base_paths(text);
+    // Quoted absolute paths in scripts, e.g. fetch("/api/items"), also after a base URL
+    // interpolated first (`${this.host}/rest/items`), which is where Angular services keep
+    // theirs. A concatenated base (`host + "/api/x"`) leaves the path quoted on its own.
+    static PATHS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"["'`]((?:\{x\})*)(/[A-Za-z0-9_\-./{}:~%]{1,150}(?:\?[^"'`\s]{0,200})?)["'`]"#).unwrap()
+    });
+    for c in PATHS.captures_iter(text) {
+        let (Some(whole), Some(lead)) = (c.get(0), c.get(1)) else { continue };
+        let path = &c[2];
+        // Minified code joins anything with "/" (`${a}/${b}`, `len + "/160"`, a parse
+        // table's `O'/SQ` between two different quote characters): only a path with a word
+        // in it, quoted alike at both ends, with a query of `name=value` pairs, is taken.
+        let quoted_alike = whole.as_str().bytes().next() == whole.as_str().bytes().last();
+        let query_ok = path.split_once('?').is_none_or(|(_, q)| {
+            q.is_empty() || q.split('&').all(|p| p.contains('=') && !p.contains(['<', '>', '!', '?']))
+        });
+        if path.starts_with("//")
+            || !has_word(path)
+            || !quoted_alike
+            || !query_ok
+            || string_argument(text, whole.start())
+        {
+            continue;
+        }
+        // The base before it: interpolated (`${this.host}/x`) or concatenated
+        // (`this.host + "/x"`). When the script sets that base to a URL with a path of its
+        // own (`host = hostServer + "/rest/products"`), the path goes under it.
+        let base = match lead.as_str() {
+            "" => concatenated_base(text, whole.start()),
+            "{x}" => interpolated.binary_search_by_key(&lead.start(), |(at, _)| *at).ok().and_then(|i| {
+                let name = interpolated[i].1.trim().strip_prefix("this.")?;
+                Some(name.to_string())
+            }),
+            _ => None,
+        };
+        let joined = match base.and_then(|name| base_path(&bases, &name, whole.start())) {
+            Some(b) => format!("{}{path}", b.trim_end_matches('/')),
+            // A path that starts with another value (`${this.host}/${id}/reviews`) under an
+            // unknown base: where it goes isn't known.
+            None if !lead.as_str().is_empty() && path.starts_with("/{x}") => continue,
+            None => path.to_string(),
+        };
+        if let Ok(u) = page.join(&joined) {
+            out.push((u, whole.range(), method_hint(text, whole.range())));
+        }
+    }
+    out
+}
+
 /// The method a script sends `at` (a quoted path in `text`) with, when it says and it isn't
 /// GET: `http.post(`…`, b)`, `$.ajax("/x", {type: "PUT"})`, `fetch("/x", {method: "POST"})`.
-fn method_hint(text: &str, at: std::ops::Range<usize>) -> Option<&'static str> {
+pub(crate) fn method_hint(text: &str, at: std::ops::Range<usize>) -> Option<&'static str> {
     // The call's opening, with nothing between it and the path that ends an expression.
-    static BEFORE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\.(post|put|patch|delete)\s*\(\s*[^;()]{0,80}$").unwrap());
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\.(?:(post|put|patch|delete)\s*\(\s*[^;()]{0,80}|open\(\s*["'`](post|put|patch|delete)["'`]\s*,\s*)$"#).unwrap()
+    });
     // The options object right after the path, in the same call.
     static AFTER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)^[^;()]{0,100}?\b(?:method|type)\s*:\s*["'`](post|put|patch|delete)["'`]"#).unwrap()
@@ -929,11 +944,12 @@ fn method_hint(text: &str, at: std::ops::Range<usize>) -> Option<&'static str> {
     let before = window(text, at.start.saturating_sub(100), at.start);
     let after = window(text, at.end, at.end.saturating_add(150));
     let m = BEFORE.captures(before).or_else(|| AFTER.captures(after))?;
-    ["POST", "PUT", "PATCH", "DELETE"].into_iter().find(|v| v.eq_ignore_ascii_case(&m[1]))
+    let method = m.iter().skip(1).flatten().next()?.as_str();
+    ["POST", "PUT", "PATCH", "DELETE"].into_iter().find(|v| v.eq_ignore_ascii_case(method))
 }
 
 /// `text[from..to]`, both ends moved inwards to char boundaries.
-fn window(text: &str, from: usize, to: usize) -> &str {
+pub(crate) fn window(text: &str, from: usize, to: usize) -> &str {
     let to = to.min(text.len());
     let (mut from, mut to) = (from.min(to), to);
     while !text.is_char_boundary(from) {
@@ -947,7 +963,7 @@ fn window(text: &str, from: usize, to: usize) -> &str {
 
 /// `text` with each template literal's `${…}` replaced by the placeholder `{x}` (filled in like
 /// `{id}`), and where each placeholder starts in the result with the expression it replaced.
-fn interpolate(text: &str) -> (String, Vec<(usize, String)>) {
+pub(crate) fn interpolate(text: &str) -> (String, Vec<(usize, String)>) {
     static INTERPOLATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{([^{}`]{0,100})\}").unwrap());
     let (mut out, mut exprs, mut last) = (String::with_capacity(text.len()), Vec::new(), 0);
     for c in INTERPOLATION.captures_iter(text) {
