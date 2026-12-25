@@ -25,7 +25,7 @@ static ALERT: AlertDef = AlertDef {
         user content before evaluation. The most obvious patterns to detect include ${ and #{, but it may be \
         possible to encode or fragment this data.",
     references: &[
-        "https://owasp.org/www-community/vulnerabilities/Expression_Language_Injection",
+        "https://community.owasp.org/vulnerabilities/Expression_Language_Injection",
         "https://cwe.mitre.org/data/definitions/917.html",
     ],
     tags: &[

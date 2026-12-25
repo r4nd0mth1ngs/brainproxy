@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/zaproxy/zap-extensions.git",
   "branch": "main",
-  "commit": "1de40c5e1c1323609cfff65302eb4ddf7d8fdc29",
+  "commit": "d6c1d581a95bfa2cc3602f4ffada6209dda18d69",
   "data_files": [
     {
       "upstream": "addOns/pscanrules/src/main/zapHomeFiles/xml/application_errors.xml",

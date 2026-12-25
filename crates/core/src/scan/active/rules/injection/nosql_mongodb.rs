@@ -49,7 +49,7 @@ static ALERT: AlertDef = AlertDef {
         directly into the where and group clauses and upgrade all drivers at the latest available version.",
     references: &[
         "https://arxiv.org/pdf/1506.04082",
-        "https://owasp.org/www-project-web-security-testing-guide/v41/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection.html",
+        "https://wstg.owasp.org/v4.1/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection/",
     ],
     tags: &[
         "API_2023_API10",

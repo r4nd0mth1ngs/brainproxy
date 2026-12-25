@@ -22,7 +22,7 @@ static ALERT: AlertDef = AlertDef {
     solution:
         "Rewrite the background program using proper return length checking. This will require a recompile of the \
         background executable.",
-    references: &["https://owasp.org/www-community/attacks/Buffer_overflow_attack"],
+    references: &["https://community.owasp.org/attacks/Buffer_overflow_attack"],
     tags: &["API_2023_API10", "OWASP_2025_A05", "OWASP_2025_A10", "OWASP_2021_A03", "OWASP_2017_A01"],
 };
 

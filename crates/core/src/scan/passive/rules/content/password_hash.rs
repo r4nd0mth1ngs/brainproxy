@@ -16,7 +16,7 @@ const SOLUTION: &str = "Never send password hashes to the client: leave the fiel
     slow, salted hash (Argon2id, scrypt or bcrypt), not a plain digest such as MD5 or SHA-1.";
 const REFS: &[&str] = &[
     "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html",
-    "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/",
+    "https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/",
 ];
 const TAGS: &[&str] = &["OWASP_2025_A04", "OWASP_2021_A02", "API_2023_API3"];
 

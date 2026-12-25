@@ -20,7 +20,7 @@ pub(super) const DESCRIPTION: &str = "Attack technique used for unauthorized exe
     This attack is possible when an application accepts untrusted input to build operating system commands in an \
     insecure manner involving improper data sanitization, and/or improper calling of external programs.";
 pub(super) const REFERENCES: &[&str] =
-    &["https://cwe.mitre.org/data/definitions/78.html", "https://owasp.org/www-community/attacks/Command_Injection"];
+    &["https://cwe.mitre.org/data/definitions/78.html", "https://community.owasp.org/attacks/Command_Injection"];
 pub(super) const TAGS: &[&str] =
     &["OWASP_2025_A05", "OWASP_2021_A03", "OWASP_2017_A01", "WSTG-v42-INPV-12", "API_2023_API10", "HIPAA", "PCI_DSS"];
 

@@ -16,7 +16,7 @@ static ALERT: AlertDef = AlertDef {
     solution: "Ensure that your web server, application server, load balancer, etc. is configured to suppress \
         \"X-Powered-By\" headers.",
     references: &[
-        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/08-Fingerprint_Web_Application_Framework",
+        "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/01-Information_Gathering/08-Fingerprint_Web_Application_Framework/",
         "https://www.troyhunt.com/shhh-dont-let-your-response-headers/",
     ],
     tags: &["OWASP_2025_A01", "OWASP_2021_A01", "OWASP_2017_A03", "WSTG-v42-INFO-08", "SYSTEMIC"],

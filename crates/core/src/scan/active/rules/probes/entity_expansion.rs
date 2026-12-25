@@ -21,7 +21,7 @@ static ALERT: AlertDef = AlertDef {
         (and to the extent) their content is to be used.",
     references: &[
         "https://en.wikipedia.org/wiki/Billion_laughs_attack",
-        "https://owasp.org/www-community/vulnerabilities/XML_External_Entity_(XXE)_Processing",
+        "https://community.owasp.org/vulnerabilities/XML_External_Entity_(XXE)_Processing",
         "https://cwe.mitre.org/data/definitions/776.html",
     ],
     tags: &[

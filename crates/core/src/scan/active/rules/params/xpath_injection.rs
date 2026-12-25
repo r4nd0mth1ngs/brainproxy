@@ -41,8 +41,8 @@ static ALERT: AlertDef = AlertDef {
         control plane.\n\nProperly validate user input. Reject data where appropriate, filter where appropriate and \
         escape where appropriate. Make sure input that will be used in XPath queries is safe in that context.",
     references: &[
-        "https://owasp.org/www-community/attacks/XPATH_Injection",
-        "https://owasp.org/www-community/attacks/Blind_XPath_Injection",
+        "https://community.owasp.org/attacks/XPATH_Injection",
+        "https://community.owasp.org/attacks/Blind_XPath_Injection",
         "https://cwe.mitre.org/data/definitions/643.html",
     ],
     tags: &["API_2023_API10", "OWASP_2025_A05", "OWASP_2021_A03", "OWASP_2017_A01", "WSTG-v42-INPV-09"],

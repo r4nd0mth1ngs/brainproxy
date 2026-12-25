@@ -40,7 +40,7 @@ static ALERT: AlertDef = AlertDef {
         property or ORDER BY name; map it from a fixed list instead. Do not show query or stack trace errors to \
         users.",
     references: &[
-        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.7-Testing_for_ORM_Injection",
+        "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.7-Testing_for_ORM_Injection/",
         "https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html",
         "https://cwe.mitre.org/data/definitions/564.html",
     ],

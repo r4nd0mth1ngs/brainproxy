@@ -28,7 +28,7 @@ static ALERT: AlertDef = AlertDef {
     wasc: 0,
     description: "The identified library appears to be vulnerable.",
     solution: "Upgrade to the latest version of the affected library.",
-    references: &["https://owasp.org/Top10/2021/A06_2021-Vulnerable_and_Outdated_Components/"],
+    references: &["https://top10.owasp.org/2021/A06_2021-Vulnerable_and_Outdated_Components/"],
     tags: &["OWASP_2025_A03", "OWASP_2021_A06", "OWASP_2017_A09"],
 };
 

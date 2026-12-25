@@ -5,6 +5,11 @@
 //! into directives, enforced policies (headers and `<meta>`) are intersected the
 //! way browsers do, and fetch directives are resolved through the CSP fallback
 //! chains. Parser notices mimic the library's messages where they are known.
+//!
+//! 10055-14 (`'wasm-unsafe-eval'` allowed) is raised by ZAP only at LOW threshold and isn't ported.
+//! Since htmlunit-csp 5.8 ZAP also lists worker-src as a wildcard when `'strict-dynamic'` governs it,
+//! as browsers then start a worker from any URL. That isn't followed: only a script the policy already
+//! trusts can start one, and it would report every nonce-based strict policy.
 
 use super::common::{header_name_as_spelled, header_values, meta_tags};
 use crate::scan::{AlertDef, Confidence, Finding, Message, PassiveRule, Risk};
@@ -308,9 +313,9 @@ fn check_directive(name: &str, values: &[String], meta: bool, notices: &mut Vec<
     }
 }
 
-/// Parses a serialized CSP list (header value): comma separated policies, empty ones dropped.
-fn parse_list(text: &str, notices: &mut Vec<(Severity, String)>) -> Vec<Policy> {
-    text.split(',').map(|p| parse_policy(p, false, notices)).filter(|p| !p.directives.is_empty()).collect()
+/// Parses a serialized CSP list (a header value or `<meta>` content): comma separated policies, empty ones dropped.
+fn parse_list(text: &str, meta: bool, notices: &mut Vec<(Severity, String)>) -> Vec<Policy> {
+    text.split(',').map(|p| parse_policy(p, meta, notices)).filter(|p| !p.directives.is_empty()).collect()
 }
 
 fn notices_string(notices: &[(Severity, String)]) -> String {
@@ -500,7 +505,12 @@ fn with_multi(base: String, multi: &str) -> String {
     }
 }
 
-fn check_effective(policies: &[Policy], texts: &[&str], param: &str, out: &mut Vec<Finding>) {
+const META_COMMAS: &str = "A meta element's Content-Security-Policy contained commas. Browsers handle these \
+    differently: Chromium based browsers (and, it is believed, Safari) split the content on commas into separate \
+    policies, as was done for this analysis, while Firefox treats the whole content as a single policy. The \
+    effective policy may therefore differ between browsers.";
+
+fn check_effective(policies: &[Policy], texts: &[&str], param: &str, meta_commas: &str, out: &mut Vec<Finding>) {
     let evidence = texts[0];
     let multi = if policies.len() <= 1 {
         String::new()
@@ -512,6 +522,7 @@ fn check_effective(policies: &[Policy], texts: &[&str], param: &str, out: &mut V
             texts.join("\n")
         )
     };
+    let multi = with_multi(multi, meta_commas);
     let raise = |def: &'static AlertDef, info: String| def.raise(param, evidence).other_info(with_multi(info, &multi));
 
     let mut allowed: Vec<&str> = URL_CHECKS
@@ -616,13 +627,14 @@ impl PassiveRule for ContentSecurityPolicy {
         let mut policies: Vec<Policy> = Vec::new();
         let mut texts: Vec<&str> = Vec::new();
         let mut header_contributed = false;
+        let mut meta_commas = "";
         for csp in &csp_values {
             if !csp.is_ascii() {
                 out.push(malformed_finding(msg, csp));
                 continue;
             }
             let mut notices = Vec::new();
-            let parsed = parse_list(csp, &mut notices);
+            let parsed = parse_list(csp, false, &mut notices);
             if !notices.is_empty() {
                 let param = header_name_as_spelled(msg, CSP).unwrap_or_default();
                 out.extend(notices_finding(&notices, param, csp));
@@ -646,24 +658,30 @@ impl PassiveRule for ContentSecurityPolicy {
                 out.push(malformed_finding(msg, content));
                 continue;
             }
-            if content.contains(',') {
-                // A single (meta) policy cannot contain a comma: the library rejects it.
+            let commas = if content.contains(',') { META_COMMAS } else { "" };
+            let mut notices = Vec::new();
+            let parsed = parse_list(content, true, &mut notices);
+            if let Some(f) = notices_finding(&notices, CSP.to_string(), content) {
+                let info = with_multi(f.other_info.clone(), commas);
+                out.push(f.other_info(info));
+            }
+            if parsed.is_empty() {
                 continue;
             }
-            let mut notices = Vec::new();
-            let policy = parse_policy(content, true, &mut notices);
-            out.extend(notices_finding(&notices, CSP.to_string(), content));
-            if META_IGNORED.iter().any(|d| policy.declares(d)) {
-                out.push(META_BAD_DIRECTIVE.raise(field, content));
+            if parsed.iter().any(|p| META_IGNORED.iter().any(|d| p.declares(d))) {
+                out.push(META_BAD_DIRECTIVE.raise(field, content).other_info(commas));
             }
-            policies.push(policy);
+            if !commas.is_empty() {
+                meta_commas = commas;
+            }
+            policies.extend(parsed);
             texts.push(content);
         }
 
         if !policies.is_empty() {
             let param =
                 if header_contributed { header_name_as_spelled(msg, CSP).unwrap_or_default() } else { String::new() };
-            check_effective(&policies, &texts, &param, out);
+            check_effective(&policies, &texts, &param, meta_commas, out);
         }
     }
 }
@@ -769,8 +787,6 @@ mod tests {
         assert_eq!(refs(&f), ["10055-13"]);
         assert!(f[0].other_info.contains("frame-ancestors"));
         assert_eq!(f[0].param, "");
-        // A comma makes the meta policy unparseable: ignored.
-        assert!(scan(with_meta(page(), &format!("{REASONABLE_META},"))).is_empty());
         let f = scan(with_meta(with_csp(REASONABLE), &format!("{REASONABLE_META}; frame-ancestors *")));
         assert_eq!(refs(&f), ["10055-3", "10055-11"]);
         assert_eq!(
@@ -781,6 +797,41 @@ mod tests {
         let m =
             with_csp(REASONABLE).body(&format!("<meta http-equiv=\"{CSP}\" content=\"{REASONABLE_META}\"><meta />"));
         assert!(scan(m).is_empty());
+    }
+
+    #[test]
+    fn meta_commas_separate_policies() {
+        // An empty policy after the comma is dropped: the same finding as without it, plus the note.
+        let f = scan(with_meta(page(), &format!("{REASONABLE_META},")));
+        assert_eq!(refs(&f), ["10055-13"]);
+        assert!(f[0].other_info.ends_with(META_COMMAS));
+        // Every policy applies, so the second one's gap is closed by the first.
+        let f = scan(with_meta(with_csp(REASONABLE), "script-src 'unsafe-inline', default-src 'self'"));
+        assert!(f.is_empty(), "{:?}", refs(&f));
+        // This policy was ignored because of its comma.
+        let f = scan(with_meta(page(), "script-src 'unsafe-inline', img-src 'self'"));
+        assert!(refs(&f).contains(&"10055-5"));
+
+        let f = scan(with_meta(page(), &format!("{REASONABLE_META}; sandbox, default-src 'self'; report-uri /r")));
+        let bad: Vec<_> = f.iter().filter(|f| f.def.alert_ref == "10055-11").collect();
+        assert_eq!((bad.len(), bad[0].other_info.as_str()), (1, META_COMMAS));
+
+        let f = scan(with_meta(page(), &format!("{REASONABLE_META}; trusted-types,")));
+        assert_eq!(f[0].def.alert_ref, "10055-3");
+        assert_eq!(
+            f[0].other_info,
+            format!("Warnings:\nEmpty trusted-types directive allows all policy names\n\n{META_COMMAS}")
+        );
+        assert!(scan(with_meta(page(), ",")).is_empty());
+    }
+
+    #[test]
+    fn strict_dynamic_is_not_a_worker_wildcard() {
+        let f = scan(with_csp(
+            "default-src 'self'; script-src 'nonce-YWJjZGVmZ2hpamts' 'strict-dynamic'; form-action 'none'; \
+             base-uri 'none'; frame-ancestors 'none'",
+        ));
+        assert!(f.is_empty(), "{:?}", refs(&f));
     }
 
     #[test]

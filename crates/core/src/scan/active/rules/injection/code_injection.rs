@@ -11,7 +11,7 @@ const SOLUTION: &str = "Do not trust client side input, even if there is client 
     Avoid the use of eval() functions combined with user input data.";
 const REFERENCES: &[&str] = &[
     "https://cwe.mitre.org/data/definitions/94.html",
-    "https://owasp.org/www-community/attacks/Direct_Dynamic_Code_Evaluation_Eval%20Injection",
+    "https://community.owasp.org/attacks/Direct_Dynamic_Code_Evaluation_Eval%20Injection",
 ];
 const TAGS: &[&str] =
     &["OWASP_2025_A05", "OWASP_2021_A03", "OWASP_2017_A01", "WSTG-v42-INPV-11", "API_2023_API10", "HIPAA", "PCI_DSS"];

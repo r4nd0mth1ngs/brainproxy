@@ -22,7 +22,7 @@ static ALERT: AlertDef = AlertDef {
         are transmitted only to that domain by the browser. However, cookies scoped to a parent-level domain may \
         be transmitted to the parent, or any subdomain of the parent.",
     solution: "Always scope cookies to a FQDN (Fully Qualified Domain Name).",
-    references: &["https://datatracker.ietf.org/doc/html/rfc6265#section-4.1", "https://owasp.org/www-project-web-security-testing-guide/v41/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes.html", "https://code.google.com/archive/p/browsersec/wikis/Part2.wiki"],
+    references: &["https://datatracker.ietf.org/doc/html/rfc6265#section-4.1", "https://wstg.owasp.org/v4.1/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes/", "https://code.google.com/archive/p/browsersec/wikis/Part2.wiki"],
     tags: &["OWASP_2025_A08", "OWASP_2021_A08", "OWASP_2017_A06", "WSTG-v42-SESS-02", "SYSTEMIC"],
 };
 
@@ -184,6 +184,17 @@ mod tests {
             f[0].other_info,
             "The origin domain used for comparison was:\nsub.example.com\nCookie name: a\nCookie name: b\n"
         );
+    }
+
+    #[test]
+    fn evidence_skips_a_same_named_cookie_without_a_domain_and_a_nameless_one() {
+        for before in ["a=; Max-Age=0", "=nameless"] {
+            let f = msg("https://test.example.com/")
+                .header("Set-Cookie", before)
+                .header("Set-Cookie", "a=b;domain=.example.com")
+                .scan(&CookieLooselyScoped);
+            assert_eq!(f.iter().map(|f| f.evidence.as_str()).collect::<Vec<_>>(), ["domain=.example.com"], "{before}");
+        }
     }
 
     #[test]

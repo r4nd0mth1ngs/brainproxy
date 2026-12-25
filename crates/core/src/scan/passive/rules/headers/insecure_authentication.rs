@@ -38,7 +38,7 @@ static CREDENTIALS: AlertDef = AlertDef {
         in an un-encrypted fashion. In particular, avoid use of the Basic Authentication mechanism, since this \
         trivial obfuscation mechanism is easily broken.",
     references: &[
-        "https://owasp.org/www-community/attacks/Brute_force_attack",
+        "https://community.owasp.org/attacks/Brute_force_attack",
         "https://en.wikipedia.org/wiki/Digest_access_authentication",
     ],
     tags: TAGS,

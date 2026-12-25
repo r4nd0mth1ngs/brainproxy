@@ -27,7 +27,7 @@ static API_SPEC: AlertDef = AlertDef {
     solution: "If the API isn't meant to be public, serve its description only to those who need it (behind \
         authentication, or not in production). Either way, make sure every endpoint it lists checks who may \
         call it.",
-    references: &["https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/"],
+    references: &["https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/"],
     tags: TAGS,
 };
 
@@ -42,7 +42,7 @@ static API_UI: AlertDef = AlertDef {
         description and lets anyone send requests to it.",
     solution: "If the API isn't meant to be public, don't serve its documentation in production, or put it \
         behind authentication.",
-    references: &["https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/"],
+    references: &["https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/"],
     tags: TAGS,
 };
 

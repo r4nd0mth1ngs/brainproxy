@@ -78,7 +78,7 @@ static ALERT: AlertDef = AlertDef {
         through API calls.\nMany file inclusion problems occur because the programmer assumed that certain inputs could \
         not be modified, especially for cookies and URL components.",
     references: &[
-        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/11.2-Testing_for_Remote_File_Inclusion",
+        "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/11.2-Testing_for_Remote_File_Inclusion/",
         "https://cwe.mitre.org/data/definitions/98.html",
     ],
     tags: &["API_2023_API10", "OWASP_2025_A05", "OWASP_2021_A03", "OWASP_2017_A01", "WSTG-v42-INPV-11"],

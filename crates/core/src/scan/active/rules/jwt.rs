@@ -45,7 +45,7 @@ use crate::scan::{AlertDef, Confidence, Risk};
 
 const TAGS: &[&str] = &["OWASP_2025_A07", "OWASP_2021_A07", "OWASP_2017_A02", "WSTG-v42-SESS-10"];
 const REFS: &[&str] = &[
-    "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/06-Session_Management_Testing/10-Testing_JSON_Web_Tokens",
+    "https://wstg.owasp.org/latest/10-Session_Management/10-JSON_Web_Tokens/",
     "https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html",
     "https://www.rfc-editor.org/rfc/rfc8725",
 ];

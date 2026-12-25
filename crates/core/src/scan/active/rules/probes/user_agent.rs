@@ -16,7 +16,7 @@ static ALERT: AlertDef = AlertDef {
         Engine Crawler). Compares the response statuscode and the hashcode of the response body with the original \
         response.",
     solution: "",
-    references: &["https://owasp.org/www-project-web-security-testing-guide/"],
+    references: &["https://owasp.org/projects/web-security-testing-guide"],
     tags: &["CUSTOM_PAYLOADS", "SYSTEMIC"],
 };
 

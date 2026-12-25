@@ -36,7 +36,7 @@ const SOLN: &str = "Validate and/or escape all user input before using it to cre
     the following characters (or combinations) should be deny listed:\n&\n|\n!\n<\n>\n=\n~=\n>=\n<=\n*\n(\n)\n,\n+\n\
     -\n\"\n'\n;\n\\\n/\nNUL character\n";
 const REFS: &[&str] = &[
-    "https://owasp.org/www-community/attacks/LDAP_Injection",
+    "https://community.owasp.org/attacks/LDAP_Injection",
     "https://cheatsheetseries.owasp.org/cheatsheets/LDAP_Injection_Prevention_Cheat_Sheet.html",
 ];
 const TAGS: &[&str] =

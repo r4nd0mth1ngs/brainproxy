@@ -16,7 +16,7 @@ static ALERT: AlertDef = AlertDef {
     solution: "Whenever a cookie contains sensitive information or is a session token, then it should always be \
         passed using an encrypted channel. Ensure that the secure flag is set for cookies containing such \
         sensitive information.",
-    references: &["https://owasp.org/www-project-web-security-testing-guide/v41/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes.html"],
+    references: &["https://wstg.owasp.org/v4.1/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes/"],
     tags: &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-SESS-02", "SYSTEMIC"],
 };
 

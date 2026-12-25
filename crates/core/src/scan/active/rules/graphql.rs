@@ -40,7 +40,7 @@ const BATCH: usize = 10;
 
 const TAGS: &[&str] = &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-APIT-01"];
 const REFS: &[&str] = &[
-    "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL",
+    "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL/",
     "https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html",
 ];
 
@@ -109,7 +109,7 @@ static CSRF: AlertDef = AlertDef {
         won't send cross-site, as Apollo Server's CSRF prevention does), never run mutations sent over GET, and \
         give session cookies SameSite=Lax or Strict.",
     references: &[
-        "https://owasp.org/www-community/attacks/csrf",
+        "https://community.owasp.org/attacks/csrf",
         "https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html",
         "https://graphql.github.io/graphql-over-http/draft/",
     ],

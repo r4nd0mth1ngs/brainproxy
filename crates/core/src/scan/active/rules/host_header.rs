@@ -36,7 +36,7 @@ use crate::scan::{AlertDef, Confidence, Risk};
 
 const TAGS: &[&str] = &["OWASP_2025_A05", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-INPV-17"];
 const REFS: &[&str] = &[
-    "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/17-Testing_for_Host_Header_Injection",
+    "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/17-Testing_for_Host_Header_Injection/",
     "https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html",
     "https://www.rfc-editor.org/rfc/rfc7239",
 ];

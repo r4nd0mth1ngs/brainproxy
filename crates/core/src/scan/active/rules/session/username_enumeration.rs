@@ -43,7 +43,7 @@ static ALERT: AlertDef = AlertDef {
         login attempts, do not differentiate between an invalid user and an invalid password in the error message, \
         page title, page contents, HTTP headers, or redirection logic.",
     references: &[
-        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account",
+        "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account/",
         "https://dl.ifip.org/db/conf/sec/sec2011/FreilingS11.pdf",
         "https://cwe.mitre.org/data/definitions/204.html",
     ],

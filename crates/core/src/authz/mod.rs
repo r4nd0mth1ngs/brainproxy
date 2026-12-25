@@ -136,8 +136,8 @@ static BYPASS: AlertDef = AlertDef {
         place, and don't rely on identifiers being hard to guess. Compare the two responses (other info) to \
         confirm what was exposed.",
     references: &[
-        "https://owasp.org/Top10/A01_2021-Broken_Access_Control/",
-        "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",
+        "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/",
+        "https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/",
         "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
     ],
     tags: &["OWASP_2025_A01", "OWASP_2021_A01", "OWASP_2017_A05", "API1:2023", "API5:2023"],
@@ -155,7 +155,7 @@ static UNAUTHENTICATED: AlertDef = AlertDef {
     solution: "Require a valid session for every request that returns or changes a user's data, and check \
         authorization as well. Compare the two responses (other info) to confirm what was exposed.",
     references: &[
-        "https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/",
+        "https://top10.owasp.org/2021/A07_2021-Identification_and_Authentication_Failures/",
         "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
     ],
     tags: &["OWASP_2025_A01", "OWASP_2021_A01", "OWASP_2017_A05", "API2:2023"],
@@ -260,8 +260,8 @@ static ANONYMOUS_WRITE: AlertDef = AlertDef {
         the logged-in user may make the change. Compare the two responses (other info), and check the object \
         itself: the anonymous replay may have changed it.",
     references: &[
-        "https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/",
-        "https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/",
+        "https://top10.owasp.org/2021/A07_2021-Identification_and_Authentication_Failures/",
+        "https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/",
         "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
     ],
     tags: &["OWASP_2025_A01", "OWASP_2021_A01", "OWASP_2017_A05", "API2:2023", "API5:2023"],

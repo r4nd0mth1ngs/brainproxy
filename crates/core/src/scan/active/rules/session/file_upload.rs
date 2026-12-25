@@ -34,7 +34,7 @@ static SERVED: AlertDef = AlertDef {
         outside the web root or on a separate domain, give them random names, serve them with a fixed safe \
         Content-Type and `Content-Disposition: attachment`, and send `X-Content-Type-Options: nosniff`.",
     references: &[
-        "https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload",
+        "https://community.owasp.org/vulnerabilities/Unrestricted_File_Upload",
         "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html",
         "https://cwe.mitre.org/data/definitions/434.html",
     ],

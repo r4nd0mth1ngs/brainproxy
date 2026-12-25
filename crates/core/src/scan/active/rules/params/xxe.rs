@@ -33,7 +33,7 @@ static ALERT: AlertDef = AlertDef {
         dangerous XML features. To prevent XML External Entities vulnerabilities disable the resolution of external \
         entities and the support for XInclude.",
     references: &[
-        "https://owasp.org/www-community/vulnerabilities/XML_External_Entity_(XXE)_Processing",
+        "https://community.owasp.org/vulnerabilities/XML_External_Entity_(XXE)_Processing",
         "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html",
         "https://cwe.mitre.org/data/definitions/611.html",
     ],

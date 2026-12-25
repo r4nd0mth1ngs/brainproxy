@@ -18,9 +18,7 @@ static ALERT: AlertDef = AlertDef {
     solution: "Configure the server to prevent such information leaks. For example:\nUnder Tomcat this is done via \
         the \"server\" directive and implementation of custom error pages.\nUnder Apache this is done via the \
         \"ServerSignature\" and \"ServerTokens\" directives.",
-    references: &[
-        "https://owasp.org/www-project-web-security-testing-guide/v41/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/",
-    ],
+    references: &["https://wstg.owasp.org/v4.1/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/"],
     tags: &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-INFO-02", "SYSTEMIC"],
 };
 

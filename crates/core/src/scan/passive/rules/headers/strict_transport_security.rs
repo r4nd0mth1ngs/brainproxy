@@ -40,7 +40,7 @@ static MISSING: AlertDef = hsts_alert!(
         Strict-Transport-Security.",
     &[
         "https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html",
-        "https://owasp.org/www-community/Security_Headers",
+        "https://community.owasp.org/Security_Headers",
         "https://en.wikipedia.org/wiki/HTTP_Strict_Transport_Security",
         "https://caniuse.com/stricttransportsecurity",
         "https://datatracker.ietf.org/doc/html/rfc6797",

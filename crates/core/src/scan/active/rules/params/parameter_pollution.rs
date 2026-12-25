@@ -31,7 +31,7 @@ static ALERT: AlertDef = AlertDef {
         exploit variables that may be out of direct reach.",
     solution: "Properly sanitize the user input for parameter delimiters.",
     references: &[
-        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/04-Testing_for_HTTP_Parameter_Pollution",
+        "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/04-Testing_for_HTTP_Parameter_Pollution/",
     ],
     tags: &["OWASP_2025_A05", "OWASP_2021_A03", "OWASP_2017_A01", "WSTG-v42-INPV-04"],
 };

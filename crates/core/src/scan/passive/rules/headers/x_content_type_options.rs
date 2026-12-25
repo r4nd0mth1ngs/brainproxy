@@ -21,7 +21,7 @@ static ALERT: AlertDef = AlertDef {
         be directed by the web application/web server to not perform MIME-sniffing.",
     references: &[
         "https://learn.microsoft.com/en-us/previous-versions/windows/internet-explorer/ie-developer/compatibility/gg622941(v=vs.85)",
-        "https://owasp.org/www-community/Security_Headers",
+        "https://community.owasp.org/Security_Headers",
     ],
     tags: &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "SYSTEMIC"],
 };

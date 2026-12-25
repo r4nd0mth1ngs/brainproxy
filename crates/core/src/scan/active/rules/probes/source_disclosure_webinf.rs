@@ -31,7 +31,7 @@ static WEBINF_ALERT: AlertDef = AlertDef {
         contain credentials. Java classes deployed with the application should be obfuscated, as an additional layer \
         of defence in a \"defence-in-depth\" approach.",
     references: &[
-        "https://owasp.org/www-community/attacks/Forced_browsing",
+        "https://community.owasp.org/attacks/Forced_browsing",
         "https://cwe.mitre.org/data/definitions/425.html",
     ],
     tags: &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-CONF-05"],

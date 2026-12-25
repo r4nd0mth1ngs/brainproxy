@@ -15,13 +15,13 @@ static ALERT: AlertDef = AlertDef {
     description: "Open redirects are one of the OWASP 2010 Top Ten vulnerabilities. This check looks at user-supplied \
         input in query string parameters and POST data to identify where open redirects might be possible. Open \
         redirects occur when an application allows user-supplied input (e.g. https://nottrusted.com) to control an \
-        off-site destination. This is generally a pretty accurate way to find where 301 or 302 redirects could be \
+        off-site destination. This is generally a pretty accurate way to find where redirects could be \
         exploited by spammers or phishing attacks.\n\nFor example an attacker could supply a user with the \
         following link: https://example.com/example.php?url=https://malicious.example.com.\n\nNOTE: For the \
         purposes of the passive check the authority portion of the origin and destination were compared. Manual \
         testing may be required to validate the impact of this finding.",
     solution: "To avoid the open redirect vulnerability, parameters of the application script/program must be \
-        validated before sending 302 HTTP code (redirect) to the client browser. Implement safe redirect \
+        validated before sending a redirect to the client browser. Implement safe redirect \
         functionality that only redirects to relative URI's, or a list of trusted domains.",
     references: &[
         "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
@@ -33,11 +33,11 @@ static ALERT: AlertDef = AlertDef {
 static ALERTS: [&AlertDef; 1] = [&ALERT];
 
 const GET_TEXT: &str =
-    "The 301 or 302 response to a request for the following URL appeared to contain user input in the location \
+    "The redirect response to a request for the following URL appeared to contain user input in the location \
      header:\n\n";
 const POST_TEXT: &str = "An open redirect controlled by POST parameters was detected. To test if this is a more \
      serious issue, you should try resending that request as a GET, with the POST parameter included as a query \
-     string parameter. For example: https://nottrusted.com/page?url=https://lookout.net.\n\nThe 301 or 302 response \
+     string parameter. For example: https://nottrusted.com/page?url=https://lookout.net.\n\nThe redirect response \
      to a request for the following URL appeared to contain user input in the location header:\n\n";
 
 const CONFIRM: &str = "Seen passively: the parameter may only accept hosts on an allow-list. Send the request \
@@ -59,7 +59,7 @@ impl PassiveRule for UserControlledOpenRedirect {
     }
 
     fn scan(&self, msg: &Message, out: &mut Vec<Finding>) {
-        if msg.status != 301 && msg.status != 302 {
+        if !(300..400).contains(&msg.status) {
             return;
         }
         let Some(loc) = msg.resp_header("location") else { return };
@@ -135,13 +135,24 @@ mod tests {
     }
 
     #[test]
-    fn ignores_same_site_relative_and_other_statuses() {
+    fn flags_every_redirect_status() {
+        for (status, found) in
+            [(200, 0), (201, 0), (300, 1), (301, 1), (302, 1), (303, 1), (307, 1), (308, 1), (400, 0)]
+        {
+            let f = msg("https://a.test/go?u=https://e.test/")
+                .status(status)
+                .header("Location", "https://e.test/")
+                .scan(&UserControlledOpenRedirect);
+            assert_eq!(f.len(), found, "{status}");
+        }
+    }
+
+    #[test]
+    fn ignores_same_site_relative_and_unrelated() {
         let same = msg("https://a.test/go?u=https://a.test/x").status(302).header("Location", "https://a.test/x");
         assert!(same.scan(&UserControlledOpenRedirect).is_empty());
         let rel = msg("https://a.test/go?u=/x").status(302).header("Location", "/x");
         assert!(rel.scan(&UserControlledOpenRedirect).is_empty());
-        let s303 = msg("https://a.test/go?u=https://e.test/").status(303).header("Location", "https://e.test/");
-        assert!(s303.scan(&UserControlledOpenRedirect).is_empty());
         let unrelated = msg("https://a.test/go?u=hello").status(302).header("Location", "https://e.test/");
         assert!(unrelated.scan(&UserControlledOpenRedirect).is_empty());
     }

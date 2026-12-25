@@ -12,7 +12,7 @@ use super::common::{is_javascript, is_source_map};
 use crate::scan::{AlertDef, Confidence, Finding, Message, PassiveRule, Risk};
 
 const REFS: &[&str] = &[
-    "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/06-Session_Management_Testing/10-Testing_JSON_Web_Tokens",
+    "https://wstg.owasp.org/latest/10-Session_Management/10-JSON_Web_Tokens/",
     "https://www.rfc-editor.org/rfc/rfc8725",
 ];
 

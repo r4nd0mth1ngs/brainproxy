@@ -15,7 +15,7 @@ static ALERT: AlertDef = AlertDef {
         JavaScript. If a malicious script can be run on this page then the cookie will be accessible and can be \
         transmitted to another site. If this is a session cookie then session hijacking may be possible.",
     solution: "Ensure that the HttpOnly flag is set for all cookies.",
-    references: &["https://owasp.org/www-community/HttpOnly"],
+    references: &["https://community.owasp.org/HttpOnly"],
     tags: &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-SESS-02", "SYSTEMIC"],
 };
 

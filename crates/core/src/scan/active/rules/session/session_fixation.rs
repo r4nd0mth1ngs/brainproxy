@@ -49,8 +49,8 @@ static ALERT: AlertDef = AlertDef {
         session timeouts.\n7) Switch from a URL based to a cookie or form based session id implementation, as the \
         latter typically require additional vulnerabilities, in order to be exploitable by an attacker.",
     references: &[
-        "https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/",
-        "https://owasp.org/www-community/attacks/Session_fixation",
+        "https://top10.owasp.org/2021/A07_2021-Identification_and_Authentication_Failures/",
+        "https://community.owasp.org/attacks/Session_fixation",
         "https://acrossecurity.com/papers/session_fixation.pdf",
         "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html",
     ],

@@ -19,7 +19,7 @@ const SOLUTION: &str = "Disable insecure methods such as TRACK, TRACE, and CONNE
     that the underlying service implementation does not support insecure methods.";
 const REFS: &[&str] = &[
     "https://projects.webappsec.org/w/page/13246925/Fingerprinting",
-    "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods",
+    "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods/",
 ];
 const TAGS: &[&str] = &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A06", "WSTG-v42-CONF-06"];
 const STACKEXCHANGE: &str = "See the discussion on stackexchange: \

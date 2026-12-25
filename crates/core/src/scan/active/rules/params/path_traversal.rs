@@ -111,7 +111,7 @@ const SOLUTION: &str = "Assume all input is malicious. Use an \"accept known goo
         and it only limits the impact to the operating system; the rest of your application may still be subject to \
         compromise.";
 const REFERENCES: &[&str] =
-    &["https://owasp.org/www-community/attacks/Path_Traversal", "https://cwe.mitre.org/data/definitions/22.html"];
+    &["https://community.owasp.org/attacks/Path_Traversal", "https://cwe.mitre.org/data/definitions/22.html"];
 const INFO: &str =
     "While the evidence field indicates {0}, the rule actually checked that the response contains matches for all of \
         the following: {1}.";

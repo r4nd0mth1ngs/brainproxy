@@ -23,7 +23,7 @@ static ALERT: AlertDef = AlertDef {
         files) are removed from the web server.",
     references: &[
         "https://cwe.mitre.org/data/definitions/530.html",
-        "https://owasp.org/www-project-web-security-testing-guide/v41/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information.html",
+        "https://wstg.owasp.org/v4.1/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information/",
     ],
     tags: &["OWASP_2025_A02", "OWASP_2021_A05", "OWASP_2017_A03", "WSTG-v42-CONF-04"],
 };

@@ -15,7 +15,7 @@ static ALERT: AlertDef = AlertDef {
         vulnerability may also exist.",
     solution: "Type check the submitted parameter carefully. Do not allow CRLF to be injected by filtering CRLF.",
     references: &[
-        "https://owasp.org/www-community/vulnerabilities/CRLF_Injection",
+        "https://community.owasp.org/vulnerabilities/CRLF_Injection",
         "https://cwe.mitre.org/data/definitions/113.html",
     ],
     tags: &["OWASP_2025_A05", "OWASP_2021_A03", "OWASP_2017_A01", "WSTG-v42-INPV-15", "API_2023_API10", "SYSTEMIC"],

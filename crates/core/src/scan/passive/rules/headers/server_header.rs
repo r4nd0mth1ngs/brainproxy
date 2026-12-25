@@ -28,6 +28,12 @@ static VERSION_LEAK: AlertDef = AlertDef {
 
 static ALERTS: [&AlertDef; 1] = [&VERSION_LEAK];
 
+/// Two numbers joined by a dot. A lone digit is part of a product name (`AmazonS3`) or a node id
+/// (`ECS (dcb/7F5B)`) more often than a version.
+fn has_version(server: &str) -> bool {
+    server.as_bytes().windows(3).any(|w| w[0].is_ascii_digit() && w[1] == b'.' && w[2].is_ascii_digit())
+}
+
 pub struct ServerHeader;
 
 impl PassiveRule for ServerHeader {
@@ -45,8 +51,7 @@ impl PassiveRule for ServerHeader {
 
     fn scan(&self, msg: &Message, out: &mut Vec<Finding>) {
         for v in header_values(msg, "Server") {
-            // ZAP: ".*\d.*" with matches(), i.e. contains a digit ('.' never crosses a line break).
-            if v.bytes().any(|b| b.is_ascii_digit()) && !v.contains(['\n', '\r']) {
+            if has_version(v) {
                 out.push(VERSION_LEAK.raise("", v));
             }
         }
@@ -60,13 +65,19 @@ mod tests {
 
     #[test]
     fn flags_versioned_server() {
-        let f = msg("https://a.test/").header("Server", "Apache/2.4.1 (Unix)").scan(&ServerHeader);
-        assert_eq!((f.len(), f[0].evidence.as_str()), (1, "Apache/2.4.1 (Unix)"));
+        for server in
+            ["Apache/2.4.1 (Unix)", "nginx/1.21.6", "Microsoft-IIS/10.0", "openresty/1.21.4.1", "Jetty(9.4.z-SNAPSHOT)"]
+        {
+            let f = msg("https://a.test/").header("Server", server).scan(&ServerHeader);
+            assert_eq!(f.iter().map(|f| f.evidence.as_str()).collect::<Vec<_>>(), [server]);
+        }
     }
 
     #[test]
     fn ignores_versionless_server() {
-        assert!(msg("https://a.test/").header("Server", "nginx").scan(&ServerHeader).is_empty());
+        for server in ["nginx", "AmazonS3", "CDN77-Turbo", "ECS (dcb/7F5B)", "a1.b2"] {
+            assert!(msg("https://a.test/").header("Server", server).scan(&ServerHeader).is_empty(), "{server}");
+        }
         assert!(msg("https://a.test/").scan(&ServerHeader).is_empty());
     }
 }

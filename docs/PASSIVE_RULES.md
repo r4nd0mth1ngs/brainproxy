@@ -133,13 +133,15 @@ Not ported: ZapVersion (ZAP-specific), UsernameIdor (needs configured usernames)
 Behaviour follows ZAP's default (MEDIUM) alert threshold. The main differences:
 
 - **Thresholds:** alerts ZAP raises only at LOW threshold are not raised (e.g. 10036-1,
-  10035-4, 10032-4, 90011-3, the low-confidence SHA/MD5 patterns of 10097). There is no threshold setting yet.
+  10035-4, 10032-4, 10055-14, 90011-3, the low-confidence SHA/MD5 patterns of 10097). There is no threshold setting yet.
 - **ZAP configuration and contexts** (trusted domains, cookie/CSRF ignore lists, scope
   checks, custom error pages, BIN list lookups) are not used; lists are empty and PII
   findings stay at Medium confidence at most.
 - **Content Security Policy (10055)** uses brainproxy's own CSP parser and evaluator, not
   the htmlunit-csp library. It reproduces nearly all of ZAP's own CSP unit-test
   expectations; some parser notice texts are brainproxy's wording.
+  Where `'strict-dynamic'` governs workers, ZAP reports `worker-src` as a wildcard; brainproxy
+  doesn't, because every nonce-based strict policy would be reported.
 - **HTML parsing** uses a lenient tokenizer instead of Jericho. Attribute names are reported
   lower-case, and element extents are approximated.
 - **JavaScript comments (10027)** are found with a hand-written scanner instead of ZAP's

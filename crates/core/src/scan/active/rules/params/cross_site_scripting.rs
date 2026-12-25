@@ -83,7 +83,7 @@ pub(super) const XSS_SOLUTION: &str = "Phase: Architecture and Design\nUse a vet
         \"blue.\"\n\nEnsure that you perform input validation at well-defined interfaces within the application. This \
         will help protect the application even if a component is reused or moved elsewhere.";
 pub(super) const XSS_REFERENCES: &[&str] =
-    &["https://owasp.org/www-community/attacks/xss/", "https://cwe.mitre.org/data/definitions/79.html"];
+    &["https://community.owasp.org/attacks/xss/", "https://cwe.mitre.org/data/definitions/79.html"];
 
 static ALERT: AlertDef = AlertDef {
     alert_ref: "40012",

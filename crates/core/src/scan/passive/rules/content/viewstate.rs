@@ -6,6 +6,7 @@
 //! ZAP. Analyzer matches are listed sorted instead of in Java `HashSet` order.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
 use std::sync::LazyLock;
 
 use base64::alphabet;
@@ -87,8 +88,20 @@ static ALERTS: [&AlertDef; 5] = [&IP, &EMAIL, &OLD_VERSION, &NO_MAC, &SPLIT];
 
 static EMAIL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,4}").unwrap());
-static IP_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}").unwrap());
+/// A whole run of dotted numbers, so that part of a longer one (`1.2.3.4.5`) is never an address.
+static DOTTED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]+(?:\.[0-9]+)+").unwrap());
+
+/// Dotted-quad addresses in a decoded viewstate. Serialized objects name their assembly's version
+/// (`System.Web, Version=4.0.0.0`), which looks the same and isn't an address. ZAP does this with
+/// lookbehind, which the regex crate doesn't have.
+fn ip_addresses(text: &str) -> BTreeSet<&str> {
+    // Ipv4Addr's parser wants four numbers from 0 to 255 without leading zeros, as ZAP's pattern does.
+    DOTTED_RE
+        .find_iter(text)
+        .filter(|m| !text[..m.start()].ends_with("Version=") && m.as_str().parse::<Ipv4Addr>().is_ok())
+        .map(|m| m.as_str())
+        .collect()
+}
 
 /// java.util.Base64's basic decoder: standard alphabet, optional padding, no whitespace.
 pub(super) const JAVA_B64: GeneralPurpose = GeneralPurpose::new(
@@ -180,8 +193,8 @@ impl PassiveRule for Viewstate {
         if asp_net1 {
             out.push(OLD_VERSION.raise("", ""));
         }
-        for (def, re) in [(&EMAIL, &*EMAIL_RE), (&IP, &*IP_RE)] {
-            let found: BTreeSet<&str> = re.find_iter(&decoded).map(|m| m.as_str()).collect();
+        let emails: BTreeSet<&str> = EMAIL_RE.find_iter(&decoded).map(|m| m.as_str()).collect();
+        for (def, found) in [(&EMAIL, emails), (&IP, ip_addresses(&decoded))] {
             if !found.is_empty() {
                 let list = found.into_iter().collect::<Vec<_>>().join(", ");
                 out.push(def.raise("", "").other_info(format!("[{list}]")));
@@ -225,6 +238,30 @@ mod tests {
         assert_eq!(refs(&f), ["10032-5", "10032-2", "10032-1"]);
         assert_eq!(f[1].other_info, "[admin@corp.test]");
         assert_eq!(f[2].other_info, "[10.0.0.12]");
+    }
+
+    #[test]
+    fn version_numbers_and_invalid_addresses_are_not_ips() {
+        for (text, ip) in [
+            ("127.0.0.1", "127.0.0.1"),
+            ("Data Source=10.1.2.3;", "10.1.2.3"),
+            ("server 192.168.0.255.", "192.168.0.255"),
+            ("0.0.0.0", "0.0.0.0"),
+            ("255.255.255.255", "255.255.255.255"),
+        ] {
+            assert_eq!(ip_addresses(text), BTreeSet::from([ip]), "{text}");
+        }
+        for text in [
+            "Microsoft.SharePoint, Version=12.0.0.0, Culture=neutral",
+            "System.Web, Version=4.0.0.0, Culture=neutral",
+            "999.999.999.999",
+            "256.1.1.1",
+            "192.168.1.300",
+            "1.2.3.4.5",
+            "10.0.0.01",
+        ] {
+            assert!(ip_addresses(text).is_empty(), "{text}");
+        }
     }
 
     #[test]
