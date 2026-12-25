@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "brainproxy-gui"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "libc",
  "serde_json",
