@@ -38,18 +38,32 @@ Only use it against systems you are authorized to test.
   effect to others. It tries the names the site itself uses first.
 - **Endpoints in scripts.** `endpoints` lists the API calls in the site's recorded scripts and
   source maps, with their methods and fields, and which of them nothing has requested yet.
+- **Scan policies.** Save which active rules run, how hard each attacks and how sure it must be,
+  and pick the policy for a scan. Three rules that can affect accounts or leave files behind
+  (file upload, username enumeration, session fixation) stay off until you turn them on.
+- **APIs, tokens and Host headers.** brainproxy's own rules test GraphQL (introspection, field
+  suggestions, batching, CSRF), JWTs (weak keys, `none`, key confusion) and Host header
+  injection, including password-reset poisoning.
 - **Passive checks.** Feed and local checks with `scope: passive` look at the traffic you
   record and send nothing, next to the built-in passive rules.
+- **Logins recorded once.** Log in in a browser and brainproxy works out the profile, then logs
+  in again by itself when the session ends. One-time codes (TOTP) and passkeys work too.
 - **Environments.** Named sets of variables (`{{host}}`, `{{token}}`) for Replay, the
   Fuzzer and match-and-replace rules. A secret one is sent only to the origins you name, and
   history and reports hold a placeholder.
 - **Scripts where text isn't enough.** A JavaScript file of yours can compute a
-  match-and-replace rule's replacement (sign each request, say), process fuzz payloads, or be
+  match-and-replace rule's replacement (sign each request, say), block or answer a request,
+  make or process fuzz payloads, or be
   a passive check that returns findings, or an active check that says what to send and judges
   the answers while the scanner sends every request through the scope guard. It runs in a
   sandbox with no file or network access, under a time and memory limit, and only when you
   name it: an agent through MCP can't add one. (Its scans may run the active checks you
   have switched on.)
+- **Triage that sticks.** Findings are grouped into issues by root cause. Suppression rules and
+  alert filters mark or re-rate the ones already found and any found later, and each finding
+  keeps a timeline of who changed what. Agents can't overwrite a person's decisions.
+- **Proof-of-concept pages.** `poc csrf` and `poc clickjacking` turn a recorded request into an
+  HTML page that shows the flaw.
 - **Reports people can read.** Findings › Report… builds a report for its reader, with a
   live preview: technical, an executive summary with posture and trends, a developer
   handoff with a curl line per finding, or a retest letter of what changed since a day.
@@ -58,9 +72,15 @@ Only use it against systems you are authorized to test.
   over; saved layouts keep the choices for next time.
 - **See what a retest fixed.** Compare findings with a scan: new in it, still found, or
   not found again (likely fixed), counting only what that scan actually covered.
+- **A gate for CI.** `findings compare` checks a run against a saved baseline and can fail the
+  build only on new findings at the risk you choose.
+- **HTTP/1.1, HTTP/2 and HTTP/3.** Replay, the Fuzzer and the Scanner speak all three, and a rule
+  reports pages that answer differently over HTTP/3.
 - **WebSockets.** The proxy records every WebSocket connection and message (fragments
   joined, permessage-deflate undone), can hold messages in Intercept for you to edit or
   drop, and Replay opens new connections with a recorded handshake to send messages again.
+- **Server-sent events.** The proxy passes event streams on as they arrive and records each
+  event, so a chat API's answer can be read and searched piece by piece.
 - **Scan rules from OWASP ZAP, plus about 10,000 Nuclei templates**, all run inside a
   write-once engagement scope that every request is checked against.
 
@@ -289,6 +309,18 @@ brainproxy ws send --url wss://target.test/socket --resend 41 --wait 5
 # Hold WebSocket messages (text and binary) like requests; forward --file replaces the payload as is
 brainproxy intercept enable --ws-to-server --ws-to-client --path '^/socket'
 
+# Server-sent events: streams the proxy relayed or `send` read, event by event
+brainproxy sse list
+brainproxy sse events 2 --contains token
+brainproxy send --url https://target.test/events --stream-wait 20 --max-events 50
+
+# Environments: {{name}} in a request stands for a variable. A secret goes only to its --origin
+brainproxy environment create staging
+brainproxy environment set staging host app.staging.example.com
+brainproxy environment set staging token --secret-env BRAINPROXY_SECRET_TOKEN \
+    --origin https://app.staging.example.com --header Authorization
+brainproxy send --environment staging --url 'https://{{host}}/api/me' -H 'Authorization: Bearer {{token}}'
+
 # Fuzzing (Intruder): mark positions with §value§
 brainproxy fuzz run --url 'https://target.test/api/user?id=§1§' -p range:1-500 --grep 'api_key'
 brainproxy fuzz run req.http --mode cluster-bomb -p file:users.txt -p file:pass.txt \
@@ -297,6 +329,13 @@ brainproxy fuzz run req.http -p file:big.txt --rate 50 --background    # returns
 brainproxy fuzz status 3          # baseline, outliers, matches, errors
 brainproxy fuzz results 3 --matched
 brainproxy fuzz stop 3
+brainproxy fuzz pause 3           # and `fuzz resume 3`, which also picks up a stopped run
+brainproxy wordlists list         # built-in lists, for -p wordlist:NAME
+
+# Hidden parameters, headers and cookies a page reads; and the API calls the site's scripts make
+brainproxy params --url https://target.test/search
+brainproxy params --history-id 42 --auth app --in query,body --background
+brainproxy endpoints --unrequested                # from recorded scripts and source maps; sends nothing
 
 # Race conditions: N requests, last byte released together (HTTP/1.1, N connections)
 brainproxy send req.http --race 20
@@ -314,6 +353,8 @@ brainproxy send login.http --also cart.http --sequence separate
 # HTTP/2 (ALPN h2; h2c prior knowledge for http://) on send, fuzz, crawl, scan active.
 # Recorded as "GET /x HTTP/2"; such a request is re-sent over HTTP/2 automatically.
 brainproxy send --http2 --url https://target.test/
+# HTTP/3 (QUIC) on send, fuzz and scan active: used when the target offers it, TCP otherwise
+brainproxy send --http3 --url https://target.test/
 
 # Compare two captures
 brainproxy diff 12 15 --part response-body --mode words
@@ -334,10 +375,19 @@ brainproxy findings ticket 7 --to github --repo acme/web   # a ready-to-file iss
 brainproxy report defectdojo -o dd.json           # also csv, junit, pdf, docx
 brainproxy findings add --title "Order IDOR" --risk high --history-id 42 --description-file idor.md   # found by hand; nothing is sent
 brainproxy findings remove 17                     # only findings added by hand; kept as removed
+brainproxy findings rate 7 --risk low --reason "internal host only"   # your rating in place of the scanner's
+# Rules for findings already there and any found later: a false positive, or another risk
+brainproxy findings suppress add --alert 10021 --host app.example.com --path-prefix /static/ --reason "static files"
+brainproxy findings filter add --alert 10038 --risk info --reason "CSP is planned"
+# In CI: exit code 5 when there is a new high-risk finding (baseline: report json --state all)
+brainproxy findings compare --baseline baseline.json --fail-on high --new-only
+# Proof-of-concept pages from a recorded request (nothing is sent until someone opens the page)
+brainproxy poc csrf --history-id 42 -o csrf.html
+brainproxy poc clickjacking --history-id 42 -o frame.html
 brainproxy scan rules                             # list rules; scan disable 10021 to switch one off
 brainproxy scan passive --rescan                  # rescan all history
 
-# Crawl, then actively scan (68 rules ported from ZAP); everything stays inside the engagement scope.
+# Crawl, then actively scan (75 rules, 68 of them ported from ZAP); everything stays inside the engagement scope.
 # The crawler follows links, forms, robots.txt, sitemaps, and URL paths written in page text or
 # scripts (also on 4xx pages; placeholders like ?key=…, /users/{id} or `${id}` get test values),
 # the code-split chunks a bundle loads later, and keeps the cookies the site sets. It doesn't run JavaScript; --browser does (single-page apps, below).
@@ -350,6 +400,9 @@ brainproxy scan active https://app.example.com --crawl --browser  # ... and craw
 brainproxy scan active https://app.example.com/item?id=1 --strength high
 brainproxy scan active --where "path LIKE '/api/%'" --rules 40018,40012 --background
 brainproxy scan rules --active
+brainproxy scan policy save api --strength high --threshold medium --disable 40012,40014
+brainproxy scan active https://app.example.com/ --crawl --policy api
+brainproxy scan prune on                                       # keep only attack requests that back a finding
 brainproxy findings list --source active
 
 # JavaScript-aware crawl (single-page apps): a headless Chromium-based browser (Chrome, Chromium,
@@ -376,6 +429,8 @@ brainproxy import openapi https://app.example.com/openapi.json      # OpenAPI 3.
 brainproxy import openapi spec.yaml --base-url https://staging.example.com -H 'Authorization: Bearer ...'
 brainproxy import postman collection.json --var baseUrl=https://app.example.com
 brainproxy import graphql https://app.example.com/graphql           # introspection; or --schema result.json
+brainproxy import har recording.har --dry-run                       # a browser's or proxy's recording
+brainproxy history export har -o traffic.har                        # and out again, session secrets masked
 brainproxy scan active --where "source = 'import'" --auth api
 
 # API scan in one job: `import api` detects the format and previews, `scan active --api` sends each
@@ -391,6 +446,7 @@ export APP_PW='...'                                # read at each login, never s
 # Easiest: log in once in a browser and let brainproxy work out the profile
 brainproxy auth record start https://app.example.com/login   # fresh browser through the proxy
 brainproxy auth record finish app --save          # login request, CSRF/bearer token, logged-in check
+# (one-time codes: `finish app --save --totp-secret-env APP_TOTP`; passkeys: `start URL --passkey`, see the manual)
 # Or describe it yourself:
 brainproxy auth add app --login-url https://app.example.com/login \
     --login-body 'user={{username}}&pass={{password}}&csrf={{csrf}}' --username alice --password-env APP_PW \
@@ -450,6 +506,8 @@ brainproxy report html -o report.html             # self-contained, no external 
 brainproxy report sarif -o brainproxy.sarif       # SARIF 2.1.0 (GitHub code scanning, DefectDojo, ...)
 brainproxy report markdown --risk medium --confidence medium -o report.md
 brainproxy report json --source active --limit 100 --max-evidence 2048
+brainproxy report pdf --preset executive -o summary.pdf   # or technical, developer, retest; also docx
+brainproxy report-profile list                    # saved layouts, used with `report --profile NAME`
 
 # Out-of-band callbacks (Collaborator-like) for blind issues. While the listener runs, Log4Shell
 # (40043), XXE (90023), and blind SSTI (90036, --strength high|insane) send callback payloads and the
@@ -468,12 +526,20 @@ brainproxy checks update                             # or --from DIR with a nucl
 brainproxy checks update --source brainproxy         # signed feed: new CVE checks, passive checks
 brainproxy scan active https://app.example.com/ --no-rules --checks brainproxy \
     --check-ids bp-brotli-request-body-decoded       # one check only (a CVE quick check)
+brainproxy scan active https://app.example.com/ --no-rules --quick-checks   # only the checks for current vulnerabilities
 brainproxy checks list nuclei --tags exposure --severity medium
 brainproxy scan active https://app.example.com/ --checks nuclei --check-tags exposure,misconfig
 brainproxy checks validate my-check.yaml             # loads, or why not
 brainproxy scan active https://app.example.com/ --checks nuclei --check-tags cve \
     --check-var username=admin --check-var password=admin   # template inputs (Nuclei's -var)
 brainproxy scan data update                          # newer ZAP pattern lists (error messages, hidden files)
+
+# Your own checks in JavaScript, sandboxed: passive ones read traffic; active ones describe requests
+# and the scanner sends them, inside the scope. A person adds them; an agent can't.
+brainproxy scan script test checks/debug.js --history 42      # what it finds; nothing saved
+brainproxy scan script add debug-headers checks/debug.js
+brainproxy scan script add --active param reflected checks/reflected.js
+brainproxy scan active https://app.example.com/ --scripts reflected
 
 # Triage state
 brainproxy history tag 12 --add idor-candidate
