@@ -212,6 +212,10 @@ select {
   background: var(--bg);
   outline: none;
 }
+/* `.detail` is a column: with a long list below it, an input would shrink to a sliver. */
+.detail > .input {
+  flex-shrink: 0;
+}
 .input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
@@ -654,6 +658,7 @@ select {
 
 .view {
   flex: 1;
+  min-width: 0; /* else a wide toolbar stretches the view past the window instead of wrapping */
   min-height: 0;
   display: flex;
 }
