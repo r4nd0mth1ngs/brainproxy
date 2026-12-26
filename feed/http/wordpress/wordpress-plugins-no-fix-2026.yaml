@@ -30,7 +30,7 @@ http:
     - {type: regex, name: p0, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(local-sync)\\\\?/"]}
     - {type: regex, name: p1, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(locateandfilter)\\\\?/"]}
 - method: GET
-  path: ["{{BaseURL}}/wp-content/plugins/{{p0}}/readme.txt"]
+  path: ["{{BaseURL}}/wp-content/plugins/{{p0}}/README.txt"]
   extractors:
     - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
   matchers:
@@ -39,7 +39,7 @@ http:
       condition: and
       dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.1.11')"]
 - method: GET
-  path: ["{{BaseURL}}/wp-content/plugins/{{p1}}/readme.txt"]
+  path: ["{{BaseURL}}/wp-content/plugins/{{p1}}/README.txt"]
   extractors:
     - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
   matchers:

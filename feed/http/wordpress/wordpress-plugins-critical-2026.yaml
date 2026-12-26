@@ -107,8 +107,8 @@ http:
       dsl: ["status_code == 200", "compare_versions(ver, '>= 0, < 2.10.5')"]
 - method: GET
   path: ["{{BaseURL}}/wp-content/plugins/{{p2}}/readme.txt"]
-  extractors:
-    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  extractors: # the changelog: this plugin's stable tag isn't its version
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^=[ \\t]*v?(\\d+(?:\\.\\d+){1,3})\\b[^=\\r\\n]*=[ \\t]*\\r?$"]}
   matchers:
     - type: dsl
       name: "broken-link-checker (CVE-2026-18937: code execution; fixed in 2.4.12)"
@@ -286,7 +286,7 @@ http:
       condition: and
       dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 260927')"]
 - method: GET
-  path: ["{{BaseURL}}/wp-content/plugins/{{p22}}/readme.txt"]
+  path: ["{{BaseURL}}/wp-content/plugins/{{p22}}/README.txt"]
   extractors:
     - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
   matchers:
@@ -295,7 +295,7 @@ http:
       condition: and
       dsl: ["status_code == 200", "compare_versions(ver, '>= 0, <= 1.9.5')"]
 - method: GET
-  path: ["{{BaseURL}}/wp-content/plugins/{{p23}}/readme.txt"]
+  path: ["{{BaseURL}}/wp-content/plugins/{{p23}}/README.txt"]
   extractors:
     - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
   matchers:

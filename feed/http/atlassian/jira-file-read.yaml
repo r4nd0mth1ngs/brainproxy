@@ -10,8 +10,9 @@ info:
     a page anyone can open; the check doesn't try to read a file. A site protected by a
     firewall rule instead of the update is reported too.
   remediation: |
-    Update Jira to 9.12.40, 10.3.26, 11.3.12 or later, then change the credentials in its
-    configuration files.
+    Update Jira to 9.12.40, 10.3.27, 11.3.13 or later (10.3.26 and 11.3.12 fix this flaw
+    but have another, CVE-2026-21606), then change the credentials in its configuration
+    files.
   reference:
     - https://labs.watchtowr.com/you-wont-hear-about-these-even-in-myths-atlassian-jira-confluence-and-more-pre-auth-arbitrary-file-read-cve-2026-21589/
     - https://nvd.nist.gov/vuln/detail/CVE-2026-21589

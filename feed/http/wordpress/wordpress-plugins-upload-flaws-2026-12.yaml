@@ -1,0 +1,114 @@
+id: bp-wordpress-plugins-upload-flaws-2026-12
+info:
+  name: "WordPress plugin with a file upload flaw targeted in December 2026"
+  severity: critical
+  confidence: medium
+  description: |
+    This site uses a WordPress plugin in a version that lets someone without an account
+    upload files, which can lead to running code. Most are among those an upload campaign
+    reported on 23 December 2026 went after; it planted web shells through CVE-2026-13001
+    (Podlove) and CVE-2026-5718 (the Contact Form 7 upload plugin). The finding names the
+    plugin and CVE. Several need a particular setup: custom blocked file types
+    (CVE-2026-5718), a form with an upload field (CVE-2026-15748, CVE-2026-18351) or
+    WPForms (CVE-2026-14282), and the check can't see it. It reads the front page, then
+    readme.txt of the listed plugins it finds there, so a plugin that adds nothing to the
+    front page is missed. A plugin patched without a version change is reported wrongly.
+  remediation: |
+    Update the plugin to its newest release (at least Drag and Drop Multiple File Upload
+    for Contact Form 7 1.3.9.9, Podlove 4.5.2, Forminator 1.56.2, Hash Form 1.4.3, Drag
+    and Drop File Upload for Elementor Forms 1.6.3, GoDAM 2.0.0, Pix for WooCommerce
+    1.6.0), or remove it. Then look for PHP files and administrators you don't know:
+    updating doesn't remove a web shell.
+  reference:
+    - https://censys.com/blog/operator-mass-exploits-wordpress-file-upload-plugins-university-firewall/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-5718
+    - https://wpscan.com/vulnerability/fb59519b-80ae-48e4-a31a-71d24ded205b/
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-13001
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-15748
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-81780
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-18351
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-14282
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-3891
+  classification:
+    cwe-id: CWE-434
+  tags: cve,cve2026,wordpress,wp-plugin,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  host-redirects: true
+  extractors:
+    - {type: regex, name: p0, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(drag-and-drop-multiple-file-upload-contact-form-7)\\\\?/"]}
+    - {type: regex, name: p1, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(podlove-podcasting-plugin-for-wordpress)\\\\?/"]}
+    - {type: regex, name: p2, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(forminator)\\\\?/"]}
+    - {type: regex, name: p3, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(hash-form)\\\\?/"]}
+    - {type: regex, name: p4, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(drag-and-drop-file-upload-for-elementor-forms)\\\\?/"]}
+    - {type: regex, name: p5, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(godam)\\\\?/"]}
+    - {type: regex, name: p6, internal: true, group: 1, regex: ["wp-content\\\\?/plugins\\\\?/(payment-gateway-pix-for-woocommerce)\\\\?/"]}
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p0}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers-condition: or
+  matchers:
+    - type: dsl
+      name: "drag-and-drop-multiple-file-upload-contact-form-7 (CVE-2026-18781: code execution; fixed in 1.3.9.9)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.3.9.8')"]
+    - type: dsl
+      name: "drag-and-drop-multiple-file-upload-contact-form-7 (CVE-2026-5718: file upload, exploited; fixed in 1.3.9.8)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.3.9.7')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p1}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "podlove-podcasting-plugin-for-wordpress (CVE-2026-13001: file upload, exploited; fixed in 4.5.2)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 4.5.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p2}}/readme.txt"]
+  extractors: # the changelog: this plugin's stable tag isn't its version
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^=[ \\t]*v?(\\d+(?:\\.\\d+){1,3})\\b[^=\\r\\n]*=[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "forminator (CVE-2026-15748: file upload, targeted; fixed in 1.56.2)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.56.1')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p3}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "hash-form (CVE-2026-81780: file upload; fixed in 1.4.3)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.4.2')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p4}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "drag-and-drop-file-upload-for-elementor-forms (CVE-2026-18351: file upload; fixed after 1.6.0)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.6.0')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p5}}/readme.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "godam (CVE-2026-14282: file upload; fixed after 1.12.2)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.12.2')"]
+- method: GET
+  path: ["{{BaseURL}}/wp-content/plugins/{{p6}}/README.txt"]
+  extractors:
+    - {type: regex, name: ver, group: 1, regex: ["(?im)^[ \\t*]*stable tag:\\**[ \\t]*v?(\\d+(?:\\.\\d+){0,3})[ \\t]*\\r?$"]}
+  matchers:
+    - type: dsl
+      name: "payment-gateway-pix-for-woocommerce (CVE-2026-3891: file upload; fixed after 1.5.0)"
+      condition: and
+      dsl: ["status_code == 200", "contains(body, '===')", "compare_versions(ver, '>= 0, <= 1.5.0')"]

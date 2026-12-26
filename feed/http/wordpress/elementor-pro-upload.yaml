@@ -1,0 +1,33 @@
+id: bp-elementor-pro-cve-2026-32475
+info:
+  name: "Elementor Pro with a file upload flaw (CVE-2026-32475)"
+  severity: high
+  confidence: medium
+  description: |
+    The front page loads scripts of Elementor Pro 4.2.1 or older, which lets someone without
+    an account upload files that can run code (CVE-2026-32475). A December 2026 campaign
+    sent the exploit to many sites. The flaw is reached through a form and needs particular
+    conditions (the CVE record rates the attack complexity high), which the check can't see.
+    The version is the one on the plugin's script address. A front page without these
+    scripts, or with the version removed from them, is missed.
+  remediation: |
+    Update Elementor Pro to 4.2.2 or later, then look for PHP files you don't know in the
+    uploads folder.
+  reference:
+    - https://nvd.nist.gov/vuln/detail/CVE-2026-32475
+    - https://censys.com/blog/operator-mass-exploits-wordpress-file-upload-plugins-university-firewall/
+  classification:
+    cwe-id: CWE-434
+  tags: cve,cve2026,wordpress,wp-plugin,elementor,quick-check
+http:
+- method: GET
+  path: ["{{BaseURL}}/"]
+  host-redirects: true
+  extractors:
+    - type: regex
+      name: ver
+      part: body
+      group: 1
+      regex: ['wp-content/plugins/elementor-pro/assets/js/(?:frontend|elements-handlers)\.min\.js\?ver=(\d+\.\d+\.\d+)']
+  matchers:
+    - {type: dsl, dsl: ["compare_versions(ver, '>= 0, <= 4.2.1')"]}
